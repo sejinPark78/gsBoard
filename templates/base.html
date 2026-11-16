@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko" x-data="{ darkMode: false }" :class="{ 'dark': darkMode }">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title | default('GS-Board | 차세대 비동기 CMS') }}</title>
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+    <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet" />
+    <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { fontFamily: { sans: ['Pretendard', 'sans-serif'] } } }
+        }
+    </script>
+    <style>
+        .ql-toolbar.ql-snow { border-top-left-radius: 0.75rem; border-top-right-radius: 0.75rem; border-color: #e2e8f0; background: #f8fafc; }
+        .ql-container.ql-snow { border-bottom-left-radius: 0.75rem; border-bottom-right-radius: 0.75rem; border-color: #e2e8f0; font-family: 'Pretendard', sans-serif; font-size: 0.95rem; min-height: 220px; position: relative; }
+        .dark .ql-toolbar.ql-snow { background: #1e293b; border-color: #334155; }
+        .dark .ql-container.ql-snow { background: #0f172a; border-color: #334155; color: #f1f5f9; }
+        .dark .ql-snow .ql-stroke { stroke: #cbd5e1; }
+        .dark .ql-snow .ql-fill { fill: #cbd5e1; }
+        .dark .ql-snow .ql-picker { color: #cbd5e1; }
+
+        /* 링크 및 동영상 URL 입력 툴팁 정중앙 배치 & 디자인 개선 */
+        .ql-snow .ql-tooltip {
+            left: 50% !important;
+            top: 16px !important;
+            transform: translateX(-50%) !important;
+            border-radius: 0.75rem !important;
+            padding: 8px 14px !important;
+            border: 1px solid #cbd5e1 !important;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15) !important;
+            z-index: 100 !important;
+            white-space: nowrap;
+        }
+        .ql-snow .ql-tooltip input[type=text] {
+            border-radius: 0.5rem !important;
+            padding: 4px 10px !important;
+            width: 240px !important;
+            outline: none !important;
+        }
+        .dark .ql-snow .ql-tooltip {
+            background: #1e293b !important;
+            border-color: #475569 !important;
+            color: #f1f5f9 !important;
+        }
+        .dark .ql-snow .ql-tooltip input[type=text] {
+            background: #0f172a !important;
+            border-color: #334155 !important;
+            color: #f1f5f9 !important;
+        }
+
+        .post-content img { border-radius: 1rem; max-height: 560px; width: auto; margin: 1rem 0; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }
+        .post-content p { margin-bottom: 0.75rem; line-height: 1.75; }
+        .post-content h1, .post-content h2, .post-content h3 { font-weight: 700; margin: 1.25rem 0 0.5rem; }
+        .post-content h1 { font-size: 1.5rem; }
+        .post-content h2 { font-size: 1.25rem; }
+        .post-content blockquote { border-left: 4px solid #6366f1; padding-left: 1rem; color: #64748b; font-style: italic; margin: 1rem 0; }
+        .video-container { position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden; max-width: 100%; border-radius: 1rem; margin: 1.25rem 0; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15); background: #000; }
+        .video-container iframe, .post-content iframe.ql-video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; border-radius: 1rem; }
+        .post-content iframe.ql-video { position: relative; width: 100%; aspect-ratio: 16 / 9; height: auto; margin: 1.25rem 0; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15); }
+    </style>
+    <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-screen transition-colors duration-200">
+    <header class="sticky top-0 z-50 backdrop-blur-md bg-white/80 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800">
+        <div class="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+            <a href="/" class="flex items-center gap-2.5 group">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-lg shadow-md shadow-indigo-500/20 group-hover:scale-105 transition">
+                    GS
+                </div>
+                <div>
+                    <span class="font-bold text-lg tracking-tight bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-indigo-400 dark:to-violet-400 bg-clip-text text-transparent">GS-Board</span>
+                    <span class="hidden sm:inline-block ml-1.5 text-xs px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-medium">Pure Async 1.0</span>
+                </div>
+            </a>
+
+            <div class="flex items-center gap-2 sm:gap-3">
+                <a href="/" class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition">홈</a>
+                <a href="/board/free" class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition">게시판</a>
+                {% if request.session.get('mb_level', 0) >= 10 %}
+                <a href="/admin" class="text-sm font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/80 px-3 py-1.5 rounded-lg hover:bg-indigo-100 transition">⚙️ 관리자</a>
+                {% endif %}
+                {% if request.session.get('mb_id') %}
+                <span class="hidden md:inline text-xs text-slate-500"><strong>{{ request.session.get('mb_nick') }}</strong>님</span>
+                <a href="/logout" class="text-xs font-medium text-rose-500 hover:underline px-2 py-1">로그아웃</a>
+                {% else %}
+                <a href="/login" class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition">로그인</a>
+                <a href="/register" class="text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-3.5 py-1.5 rounded-xl shadow-sm shadow-indigo-500/20 transition">회원가입</a>
+                {% endif %}
+                <button @click="darkMode = !darkMode" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
+                    <span x-show="!darkMode">🌙</span>
+                    <span x-show="darkMode">☀️</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto px-4 py-8">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="max-w-5xl mx-auto px-4 py-8 mt-12 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-400">
+        Powered by <strong>GS-Board (Gemini & Sejin)</strong> · Python 3.13 + FastAPI + SQLAlchemy 2.0 Async + Quill 2.0 + YouTube & WebP Engine
+    </footer>
+</body>
+</html>

@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="{ 
+    openWriteModal: false, 
+    previewUrl: null,
+    viewMode: '{{ 'grid' if 'gallery' in board.bo_table or 'photo' in board.bo_table else 'list' }}'
+}">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+        <div class="flex flex-wrap gap-2">
+            {% for b in all_boards %}
+            <a href="/board/{{ b.bo_table }}" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition {% if b.bo_table == board.bo_table %}bg-indigo-600 text-white shadow-sm{% else %}bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400{% endif %}">
+                {{ b.bo_subject }}
+            </a>
+            {% endfor %}
+        </div>
+
+        <form action="/board/{{ board.bo_table }}" method="get" class="flex items-center gap-2">
+            <input type="text" name="q" value="{{ q }}" placeholder="제목, 내용, 작성자 검색..." class="w-full sm:w-56 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold hover:bg-indigo-600 transition shrink-0 cursor-pointer">🔍 검색</button>
+            {% if q %}
+            <a href="/board/{{ board.bo_table }}" class="text-xs text-rose-500 hover:underline shrink-0">초기화</a>
+            {% endif %}
+        </form>
+    </div>
+
+    {% if popular_keywords %}
+    <div class="flex items-center gap-2 flex-wrap mb-6 px-4 py-2.5 rounded-xl bg-indigo-50/60 dark:bg-slate-800/60 border border-indigo-100 dark:border-slate-700/60 text-xs">
+        <span class="font-bold text-indigo-600 dark:text-indigo-400">🔥 실시간 인기검색어:</span>
+        {% for kw in popular_keywords %}
+        <a href="/board/{{ board.bo_table }}?q={{ kw }}" class="px-2.5 py-0.5 rounded-full bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:text-indigo-600 border border-slate-200/70 dark:border-slate-600 transition">#{{ kw }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div>
+            <h1 class="text-2xl font-bold tracking-tight">{{ board.bo_subject }}</h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                총 <span class="font-semibold text-indigo-600 dark:text-indigo-400">{{ total_count }}</span>건의 게시글 ({{ page }}/{{ total_pages }} 페이지)
+            </p>
+        </div>
+        <div class="flex items-center gap-2">
+            <div class="inline-flex rounded-xl bg-slate-200/70 dark:bg-slate-800 p-1">
+                <button type="button" @click="viewMode = 'list'" :class="viewMode === 'list' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">📋 리스트</button>
+                <button type="button" @click="viewMode = 'grid'" :class="viewMode === 'grid' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">🖼️ 갤러리</button>
+            </div>
+            <button @click="openWriteModal = true" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm shadow-lg shadow-indigo-500/25 transition cursor-pointer">
+                <span>✏️ 새 글 쓰기</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 1) 리스트형 뷰 -->
+    <div x-show="viewMode === 'list'" class="bg-white dark:bg-slate-800/90 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <div class="divide-y divide-slate-100 dark:divide-slate-700/60">
+            {% for post in posts %}
+            <a href="/board/{{ board.bo_table }}/{{ post.wr_id }}" class="block p-5 hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition group">
+                <div class="flex items-center justify-between gap-4">
+                    <div class="flex items-center gap-4 min-w-0">
+                        {% if post.wr_1 %}
+                        <img src="{{ post.wr_1 }}" alt="thumb" class="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0">
+                        {% endif %}
+                        <div class="space-y-1 min-w-0">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">#{{ post.wr_id }}</span>
+                                <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition truncate">
+                                    {{ post.wr_subject }}
+                                </h2>
+                                {% if 'youtube.com' in post.wr_1 %}
+                                <span class="text-xs text-rose-500 font-semibold">🎬 YouTube</span>
+                                {% elif post.wr_1 %}
+                                <span class="text-xs text-emerald-600 dark:text-emerald-400 font-medium">🖼️ WebP</span>
+                                {% endif %}
+                                {% if post.wr_comment > 0 %}
+                                <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">[{{ post.wr_comment }}]</span>
+                                {% endif %}
+                            </div>
+                            <p class="text-sm text-slate-500 dark:text-slate-400 line-clamp-1">{{ post.wr_content | strip_html }}</p>
+                        </div>
+                    </div>
+                    <div class="text-right shrink-0 space-y-1">
+                        <div class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ post.wr_name }}</div>
+                        <div class="text-xs text-slate-400">조회 {{ post.wr_hit }} · {{ post.wr_datetime.strftime('%Y-%m-%d %H:%M') if post.wr_datetime else '' }}</div>
+                    </div>
+                </div>
+            </a>
+            {% else %}
+            <div class="p-12 text-center text-slate-400">등록된 게시글이 없습니다.</div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- 2) 갤러리형 카드 뷰 -->
+    <div x-show="viewMode === 'grid'" x-cloak class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
+        {% for post in posts %}
+        <a href="/board/{{ board.bo_table }}/{{ post.wr_id }}" class="group bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden shadow-sm hover:shadow-md transition flex flex-col">
+            <div class="aspect-video bg-slate-100 dark:bg-slate-900 overflow-hidden relative">
+                {% if post.wr_1 %}
+                <img src="{{ post.wr_1 }}" alt="{{ post.wr_subject }}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
+                {% if 'youtube.com' in post.wr_1 %}
+                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-rose-600/90 text-white text-[10px] font-semibold backdrop-blur-sm">▶ YouTube</span>
+                {% else %}
+                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-semibold backdrop-blur-sm">WebP</span>
+                {% endif %}
+                {% else %}
+                <div class="w-full h-full flex items-center justify-center text-slate-300 dark:text-slate-600 text-xs">No Media</div>
+                {% endif %}
+            </div>
+            <div class="p-4 flex-1 flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <span class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">#{{ post.wr_id }}</span>
+                        {% if post.wr_comment > 0 %}
+                        <span class="text-[11px] font-bold text-indigo-500">💬 {{ post.wr_comment }}</span>
+                        {% endif %}
+                    </div>
+                    <h2 class="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 transition line-clamp-1">{{ post.wr_subject }}</h2>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">{{ post.wr_content | strip_html }}</p>
+                </div>
+                <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-[11px] text-slate-400">
+                    <span class="font-medium text-slate-600 dark:text-slate-300">{{ post.wr_name }}</span>
+                    <span>조회 {{ post.wr_hit }}</span>
+                </div>
+            </div>
+        </a>
+        {% else %}
+        <div class="col-span-full p-12 text-center text-slate-400 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">등록된 게시글이 없습니다.</div>
+        {% endfor %}
+    </div>
+
+    {% if total_pages > 1 %}
+    <div class="flex justify-center gap-1.5 mt-8">
+        {% for p in range(1, total_pages + 1) %}
+        <a href="/board/{{ board.bo_table }}?page={{ p }}{% if q %}&q={{ q }}{% endif %}" class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold transition {% if p == page %}bg-indigo-600 text-white shadow-sm{% else %}bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400{% endif %}">
+            {{ p }}
+        </a>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- 모던 리치 에디터(Quill 2.0 + 유튜브 자동 변환) 글쓰기 모달 -->
+    <div x-show="openWriteModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
+        <div @click.away="openWriteModal = false" class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-2xl overflow-hidden my-8">
+            <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+                <h3 class="font-bold text-lg">✏️ {{ board.bo_subject }} 새 글 작성</h3>
+                <button @click="openWriteModal = false" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form id="writeForm" action="/board/{{ board.bo_table }}/write" method="post" enctype="multipart/form-data" class="p-6 space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">작성자</label>
+                        <input type="text" name="wr_name" value="{{ request.session.get('mb_nick', '세진') }}" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">제목</label>
+                        <input type="text" name="wr_subject" placeholder="제목을 입력하세요" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">본문 내용 (유튜브 주소를 그냥 붙여넣거나 🎬 비디오 아이콘을 클릭하세요)</label>
+                    <div id="quillWriteEditor"></div>
+                    <input type="hidden" name="wr_content" id="wr_content_input">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">📌 대표 썸네일 이미지 첨부 (미첨부 시 유튜브 썸네일 자동 추출)</label>
+                    <input type="file" name="image_file" accept="image/*" @change="const file = $event.target.files[0]; if (file) previewUrl = URL.createObjectURL(file)" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-600 hover:file:bg-indigo-100">
+                    <template x-if="previewUrl">
+                        <img :src="previewUrl" class="mt-2 max-h-32 rounded-xl border border-slate-200 object-contain">
+                    </template>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="openWriteModal = false" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">취소</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-500/20 cursor-pointer">등록하기</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const quill = new Quill("#quillWriteEditor", {
+        theme: "snow",
+        placeholder: "내용을 입력하세요. 유튜브 링크(https://youtu.be/...)를 본문에 그냥 붙여넣기만 해도 자동으로 동영상 플레이어가 생성됩니다!",
+        modules: {
+            toolbar: {
+                container: [
+                    [{ header: [1, 2, 3, false] }],
+                    ["bold", "italic", "underline", "strike"],
+                    [{ color: [] }, { background: [] }],
+                    [{ list: "ordered" }, { list: "bullet" }, "blockquote", "code-block"],
+                    ["link", "image", "video"],
+                    ["clean"]
+                ],
+                handlers: {
+                    image: function () {
+                        const input = document.createElement("input");
+                        input.setAttribute("type", "file");
+                        input.setAttribute("accept", "image/*");
+                        input.click();
+                        input.onchange = async () => {
+                            const file = input.files[0];
+                            if (!file) return;
+                            const formData = new FormData();
+                            formData.append("image", file);
+                            const res = await fetch("/board/{{ board.bo_table }}/upload-image", {
+                                method: "POST",
+                                body: formData
+                            });
+                            if (res.ok) {
+                                const data = await res.json();
+                                const range = quill.getSelection(true);
+                                quill.insertEmbed(range.index, "image", data.url);
+                                quill.setSelection(range.index + 1);
+                            }
+                        };
+                    }
+                }
+            }
+        }
+    });
+
+    document.getElementById("writeForm").addEventListener("submit", (e) => {
+        const html = quill.root.innerHTML;
+        if (quill.getText().trim().length === 0 && !html.includes("<img") && !html.includes("<iframe")) {
+            e.preventDefault();
+            alert("본문 내용을 입력해 주세요.");
+            return;
+        }
+        document.getElementById("wr_content_input").value = html;
+    });
+});
+</script>
+{% endblock %}

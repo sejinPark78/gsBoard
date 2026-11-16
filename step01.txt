@@ -1,0 +1,133 @@
+비동기 이미지 업로드 & 자동 WebP 최적화: 
+게시글 작성 시 사진을 첨부하면 파이썬이 백그라운드에서 용량을 획기적으로 줄인 
+고화질 .webp 포맷으로 자동 변환해 저장하고 본문 상단에 깔끔하게 렌더링합니다.  
+
+ 비동기 로그인/로그아웃 (초기 최고관리자 자동 생성): 
+admin / 1234 계정으로 로그인하면 상단 네비게이션 바에 관리자 대시보드 버튼이 활성화됩니다.   
+
+모던 관리자 대시보드 (/admin): 전체 게시판/게시글/회원 통계를 한눈에 보고, 
+클릭 한 번으로 새로운 게시판(예: 공지사항, 갤러리 등)을 
+동적으로 즉시 생성할 수 있습니다.   
+
+Step 1. 이미지 변환(Pillow) 및 세션 보안 패키지 추가
+업로드된 이미지를 WebP로 자동 변환하는 Pillow와 쿠키 세션 암호화를 위한 itsdangerous 패키지를 추가하고, 
+이미지가 저장될 data/file 폴더를 생성합니다.
+
+cd ~/gs-board
+
+# 1. requirements.txt에 패키지 추가 (중복 방지 포함)
+grep -qxF "pillow>=11.0.0" requirements.txt || echo "pillow>=11.0.0" >> requirements.txt
+grep -qxF "itsdangerous>=2.2.0" requirements.txt || echo "itsdangerous>=2.2.0" >> requirements.txt
+
+# 2. 첨부파일 저장 디렉토리 생성
+mkdir -p data/file
+
+Step 2. 비동기 로그인 & 관리자 대시보드 라우터(api/admin.py) 생성
+비밀번호 검증(SHA-256 해싱), 세션 로그인 처리, 그리고 새 게시판을 만들면 
+DB에 g6_write_{게시판ID} 물리 테이블까지 비동기로 즉시 생성해 주는 강력한 관리자 라우터입니다.
+
+cat << 'EOF' > api/admin.py
+import hashlib
+from fastapi import APIRouter, Depends, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_async_db, async_engine
+from core.models import Board, BoardGroup, Member, BoardNew, Popular, get_dynamic_write_model
+
+router = APIRouter(tags=["admin"])
+templates = Jinja2Templates(directory="templates")
+
+def hash_pw(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+# 1. 로그인 화면
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"title": "로그인 - GS-Board", "error": None},
+    )
+
+# 2. 비동기 로그인 처리
+@router.post("/login", response_class=HTMLResponse)
+async def login_submit(
+    request: Request,
+    mb_id: str = Form(...),
+    mb_password: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
+    if not member or member.mb_password != hash_pw(mb_password):
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"title": "로그인 - GS-Board", "error": "아이디 또는 비밀번호가 일치하지 않습니다."},
+        )
+
+    request.session["mb_id"] = member.mb_id
+    request.session["mb_nick"] = member.mb_nick
+    request.session["mb_level"] = member.mb_level
+    return RedirectResponse(url="/admin" if member.mb_level >= 10 else "/board/free", status_code=303)
+
+# 3. 로그아웃
+@router.get("/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/board/free", status_code=303)
+
+# 4. 모던 관리자 대시보드 화면
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dashboard(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    member_count = await db.scalar(select(func.count()).select_from(Member))
+    new_post_count = await db.scalar(select(func.count()).select_from(BoardNew))
+    popular_words = (await db.scalars(select(Popular).order_by(Popular.pp_id.desc()).limit(10))).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_dashboard.html",
+        context={
+            "title": "관리자 대시보드 - GS-Board",
+            "boards": boards,
+            "member_count": member_count,
+            "new_post_count": new_post_count,
+            "popular_words": popular_words,
+        },
+    )
+
+# 5. 새 게시판 동적 생성 (메타데이터 등록 + 물리 테이블 즉시 생성)
+@router.post("/admin/board/create")
+async def admin_create_board(
+    request: Request,
+    bo_table: str = Form(...),
+    bo_subject: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+     clean_table = "".join(c for c in bo_table.lower() if c.isalnum() or c == "_")
+    exists = await db.scalar(select(Board).where(Board.bo_table == clean_table))
+    if not exists and clean_table:
+        db.add(Board(bo_table=clean_table, gr_id="community", bo_subject=bo_subject))
+        await db.commit()
+
+        # 동적 테이블(g6_write_{bo_table})을 MySQL에 비동기로 즉시 생성
+        WriteModel = get_dynamic_write_model(clean_table)
+        async with async_engine.begin() as conn:
+            await conn.run_sync(WriteModel.__table__.create, checkfirst=True)
+
+    return RedirectResponse(url="/admin", status_code=303)
+EOF
+
+

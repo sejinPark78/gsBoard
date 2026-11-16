@@ -1,0 +1,790 @@
+Step 1. 이미지 변환(Pillow) 및 세션 보안 패키지 추가
+업로드된 이미지를 WebP로 자동 변환하는 Pillow와 쿠키 세션 암호화를 위한 
+itsdangerous 패키지를 추가하고, 이미지가 저장될 data/file 폴더를 생성합니다.
+
+cd ~/gs-board
+
+# 1. requirements.txt에 패키지 추가 (중복 방지 포함)
+grep -qxF "pillow>=11.0.0" requirements.txt || echo "pillow>=11.0.0" >> requirements.txt
+grep -qxF "itsdangerous>=2.2.0" requirements.txt || echo "itsdangerous>=2.2.0" >> requirements.txt
+
+# 2. 첨부파일 저장 디렉토리 생성
+mkdir -p data/file
+
+Step 2. 비동기 로그인 & 관리자 대시보드 라우터(api/admin.py) 생성
+비밀번호 검증(SHA-256 해싱), 세션 로그인 처리, 그리고 새 게시판을 만들면 DB에 g6_write_{게시판ID} 
+물리 테이블까지 비동기로 즉시 생성해 주는 강력한 관리자 라우터입니다.
+
+cat << 'EOF' > api/admin.py
+import hashlib
+from fastapi import APIRouter, Depends, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_async_db, async_engine
+from core.models import Board, BoardGroup, Member, BoardNew, Popular, get_dynamic_write_model
+
+router = APIRouter(tags=["admin"])
+templates = Jinja2Templates(directory="templates")
+
+def hash_pw(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+# 1. 로그인 화면
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"title": "로그인 - GS-Board", "error": None},
+    )
+
+# 2. 비동기 로그인 처리
+@router.post("/login", response_class=HTMLResponse)
+async def login_submit(
+    request: Request,
+    mb_id: str = Form(...),
+    mb_password: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
+    if not member or member.mb_password != hash_pw(mb_password):
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"title": "로그인 - GS-Board", "error": "아이디 또는 비밀번호가 일치하지 않습니다."},
+        )
+
+    request.session["mb_id"] = member.mb_id
+    request.session["mb_nick"] = member.mb_nick
+    request.session["mb_level"] = member.mb_level
+    return RedirectResponse(url="/admin" if member.mb_level >= 10 else "/board/free", status_code=303)
+
+# 3. 로그아웃
+@router.get("/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/board/free", status_code=303)
+
+# 4. 모던 관리자 대시보드 화면
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dashboard(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    member_count = await db.scalar(select(func.count()).select_from(Member))
+    new_post_count = await db.scalar(select(func.count()).select_from(BoardNew))
+    popular_words = (await db.scalars(select(Popular).order_by(Popular.pp_id.desc()).limit(10))).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_dashboard.html",
+        context={
+            "title": "관리자 대시보드 - GS-Board",
+            "boards": boards,
+            "member_count": member_count,
+            "new_post_count": new_post_count,
+            "popular_words": popular_words,
+        },
+    )
+
+# 5. 새 게시판 동적 생성 (메타데이터 등록 + 물리 테이블 즉시 생성)
+@router.post("/admin/board/create")
+async def admin_create_board(
+    request: Request,
+    bo_table: str = Form(...),
+    bo_subject: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+     clean_table = "".join(c for c in bo_table.lower() if c.isalnum() or c == "_")
+    exists = await db.scalar(select(Board).where(Board.bo_table == clean_table))
+    if not exists and clean_table:
+        db.add(Board(bo_table=clean_table, gr_id="community", bo_subject=bo_subject))
+        await db.commit()
+
+        # 동적 테이블(g6_write_{bo_table})을 MySQL에 비동기로 즉시 생성
+        WriteModel = get_dynamic_write_model(clean_table)
+        async with async_engine.begin() as conn:
+            await conn.run_sync(WriteModel.__table__.create, checkfirst=True)
+
+    return RedirectResponse(url="/admin", status_code=303)
+EOF
+
+Step 3. 게시판 라우터(api/board.py)에 WebP 이미지 자동 변환 업로드 탑재
+글을 작성할 때 이미지 파일을 첨부하면, 파이썬이 메모리에서 즉시 WebP 포맷(품질 85%, 가로 최대 1200px 리사이징)으로 
+압축 변환하여 저장하고 게시글의 wr_1 필드에 이미지 경로를 연결합니다.
+
+cat << 'EOF' > api/board.py
+import io
+import os
+import uuid
+from PIL import Image
+from fastapi import APIRouter, Depends, Request, Form, File, UploadFile, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_async_db
+from core.models import Board, BoardNew, get_dynamic_write_model
+
+router = APIRouter(prefix="/board", tags=["board"])
+templates = Jinja2Templates(directory="templates")
+
+
+async def save_image_as_webp(upload_file: UploadFile, bo_table: str) -> str:
+    """업로드된 이미지를 비동기로 읽어 고효율 WebP 포맷으로 자동 변환 후 경로를 반환합니다."""
+    if not upload_file or not upload_file.filename:
+        return ""
+    contents = await upload_file.read()
+    if not contents:
+        return ""
+
+    save_dir = f"data/file/{bo_table}"
+    os.makedirs(save_dir, exist_ok=True)
+    filename = f"{uuid.uuid4().hex[:12]}.webp"
+    filepath = os.path.join(save_dir, filename)
+
+    try:
+        img = Image.open(io.BytesIO(contents))
+        if img.mode in ("RGBA", "P"):
+            img = img.convert("RGB")
+        # 가로 폭이 1200px보다 크면 비율 유지 자동 리사이즈
+        if img.width > 1200:
+            ratio = 1200 / float(img.width)
+            new_height = int(float(img.height) * ratio)
+            img = img.resize((1200, new_height), Image.Resampling.LANCZOS)
+        img.save(filepath, "WEBP", quality=85, optimize=True)
+        return f"/{filepath}"
+    except Exception:
+        # 일반 이미지가 아닌 경우 원본 확장자로 저장
+        ext = os.path.splitext(upload_file.filename)[1][:10]
+        raw_path = os.path.join(save_dir, f"{uuid.uuid4().hex[:12]}{ext}")
+        with open(raw_path, "wb") as f:
+            f.write(contents)
+        return f"/{raw_path}"
+
+
+# 1. 게시판 글 목록 조회
+@router.get("/{bo_table}", response_class=HTMLResponse)
+async def board_list(
+    bo_table: str,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if not board:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+
+    all_boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    WriteModel = get_dynamic_write_model(bo_table)
+    stmt = (
+        select(WriteModel)
+        .where(WriteModel.wr_is_comment == 0)
+        .order_by(WriteModel.wr_id.desc())
+    )
+    posts = (await db.scalars(stmt)).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="board_list.html",
+        context={
+            "board": board,
+            "all_boards": all_boards,
+            "posts": posts,
+            "title": f"{board.bo_subject} - GS-Board",
+        },
+    )
+
+
+# 2. 새 게시글 작성 처리 (WebP 이미지 업로드 포함)
+@router.post("/{bo_table}/write")
+async def board_write(
+    bo_table: str,
+    request: Request,
+    wr_name: str = Form(...),
+    wr_subject: str = Form(...),
+    wr_content: str = Form(...),
+    image_file: UploadFile | None = File(default=None),
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if not board:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+
+    # 첨부 이미지가 있으면 자동으로 WebP 변환 저장
+    image_url = await save_image_as_webp(image_file, bo_table) if image_file else ""
+
+    WriteModel = get_dynamic_write_model(bo_table)
+    min_num = await db.scalar(select(func.min(WriteModel.wr_num)))
+    next_num = (min_num - 1) if min_num is not None else -1
+
+    mb_id = request.session.get("mb_id", "guest")
+    new_post = WriteModel(
+        wr_num=next_num,
+        wr_subject=wr_subject,
+        wr_content=wr_content,
+        wr_name=wr_name,
+        mb_id=mb_id,
+        wr_file=1 if image_url else 0,
+        wr_1=image_url,  # WebP 변환 이미지 경로 저장
+        wr_ip=request.client.host if request.client else "127.0.0.1",
+    )
+    db.add(new_post)
+    await db.flush()
+
+    new_post.wr_parent = new_post.wr_id
+    board.bo_count_write += 1
+    db.add(BoardNew(bo_table=bo_table, wr_id=new_post.wr_id, wr_parent=new_post.wr_id, mb_id=mb_id))
+
+    await db.commit()
+    return RedirectResponse(url=f"/board/{bo_table}/{new_post.wr_id}", status_code=303)
+
+
+# 3. 게시글 상세 보기
+@router.get("/{bo_table}/{wr_id}", response_class=HTMLResponse)
+async def board_view(
+    bo_table: str,
+    wr_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if not board:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+
+    WriteModel = get_dynamic_write_model(bo_table)
+    post = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+    if not post:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시글입니다.")
+
+    post.wr_hit += 1
+    await db.commit()
+
+    c_stmt = (
+        select(WriteModel)
+        .where(WriteModel.wr_parent == wr_id, WriteModel.wr_is_comment == 1)
+        .order_by(WriteModel.wr_id.asc())
+    )
+    comments = (await db.scalars(c_stmt)).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="board_view.html",
+        context={
+            "board": board,
+            "post": post,
+            "comments": comments,
+            "title": f"{post.wr_subject} - GS-Board",
+        },
+    )
+
+
+# 4. 댓글 등록
+@router.post("/{bo_table}/{wr_id}/comment")
+async def board_comment_write(
+    bo_table: str,
+    wr_id: int,
+    request: Request,
+    wr_name: str = Form(...),
+    wr_content: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    WriteModel = get_dynamic_write_model(bo_table)
+    parent = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+    if not parent:
+        raise HTTPException(status_code=404, detail="원글이 존재하지 않습니다.")
+
+    comment = WriteModel(
+        wr_num=parent.wr_num,
+        wr_parent=wr_id,
+        wr_is_comment=1,
+        wr_content=wr_content,
+        wr_name=wr_name,
+        mb_id=request.session.get("mb_id", "guest"),
+        wr_ip=request.client.host if request.client else "127.0.0.1",
+    )
+    parent.wr_comment += 1
+    if board:
+        board.bo_count_comment += 1
+    db.add(comment)
+    await db.commit()
+
+    return RedirectResponse(url=f"/board/{bo_table}/{wr_id}", status_code=303)
+
+
+# 5. 게시글 삭제
+@router.post("/{bo_table}/{wr_id}/delete")
+async def board_delete(
+    bo_table: str,
+    wr_id: int,
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    WriteModel = get_dynamic_write_model(bo_table)
+    await db.execute(delete(WriteModel).where(WriteModel.wr_parent == wr_id))
+    await db.execute(delete(BoardNew).where(BoardNew.bo_table == bo_table, BoardNew.wr_parent == wr_id))
+    if board and board.bo_count_write > 0:
+        board.bo_count_write -= 1
+    await db.commit()
+
+    return RedirectResponse(url=f"/board/{bo_table}", status_code=303)
+EOF
+
+Step 4. 템플릿 업그레이드 (로그인/대시보드 추가 & 이미지 미리보기 탑재)
+상단 메뉴바에 로그인/관리자 버튼을 추가하고, 글쓰기 모달에 실시간 이미지 
+미리보기 및 WebP 업로드, 상세보기에 첨부 이미지 출력을 반영합니다.
+
+# 1. base.html 업데이트 (로그인 상태 및 관리자 대시보드 링크 표시)
+cat << 'EOF' > templates/base.html
+<!DOCTYPE html>
+<html lang="ko" x-data="{ darkMode: false }" :class="{ 'dark': darkMode }">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title | default('GS-Board | 차세대 비동기 CMS') }}</title>
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { fontFamily: { sans: ['Pretendard', 'sans-serif'] } } }
+        }
+    </script>
+    <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-screen transition-colors duration-200">
+    <header class="sticky top-0 z-50 backdrop-blur-md bg-white/80 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800">
+        <div class="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+            <a href="/board/free" class="flex items-center gap-2.5 group">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-lg shadow-md shadow-indigo-500/20 group-hover:scale-105 transition">
+                    GS
+                </div>
+                <div>
+                    <span class="font-bold text-lg tracking-tight bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-indigo-400 dark:to-violet-400 bg-clip-text text-transparent">GS-Board</span>
+                    <span class="hidden sm:inline-block ml-1.5 text-xs px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-medium">Pure Async 1.0</span>
+                </div>
+            </a>
+
+            <div class="flex items-center gap-2 sm:gap-3">
+                <a href="/board/free" class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition">게시판</a>
+                {% if request.session.get('mb_level', 0) >= 10 %}
+                <a href="/admin" class="text-sm font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/80 px-3 py-1.5 rounded-lg hover:bg-indigo-100 transition">⚙️ 관리자</a>
+                {% endif %}
+                {% if request.session.get('mb_id') %}
+                <span class="hidden md:inline text-xs text-slate-500"><strong>{{ request.session.get('mb_nick') }}</strong>님</span>
+                <a href="/logout" class="text-xs font-medium text-rose-500 hover:underline px-2 py-1">로그아웃</a>
+                {% else %}
+                <a href="/login" class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition">로그인</a>
+                {% endif %}
+                <button @click="darkMode = !darkMode" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
+                    <span x-show="!darkMode">🌙</span>
+                    <span x-show="darkMode">☀️</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto px-4 py-8">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="max-w-5xl mx-auto px-4 py-8 mt-12 border-t border-slate-200 dark:border-slate-800 text-center text-xs text-slate-400">
+        Powered by <strong>GS-Board (Gemini & Sejin)</strong> · Python 3.13 + FastAPI + SQLAlchemy 2.0 Async + WebP Engine
+    </footer>
+</body>
+</html>
+EOF
+
+# 2. board_list.html 업데이트 (게시판 탭 네비게이션 + 이미지 첨부 폼)
+cat << 'EOF' > templates/board_list.html
+{% extends "base.html" %}
+{% block content %}
+<div x-data="{ openWriteModal: false, previewUrl: null }">
+    <!-- 동적 게시판 빠른 전환 탭 -->
+    {% if all_boards %}
+    <div class="flex flex-wrap gap-2 mb-6">
+        {% for b in all_boards %}
+        <a href="/board/{{ b.bo_table }}" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition {% if b.bo_table == board.bo_table %}bg-indigo-600 text-white shadow-sm{% else %}bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400{% endif %}">
+            {{ b.bo_subject }}
+        </a>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- 게시판 헤더 -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div>
+            <h1 class="text-2xl font-bold tracking-tight">{{ board.bo_subject }}</h1>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                100% 비동기 쿼리 & WebP 이미지 최적화 게시판 (총 <span class="font-semibold text-indigo-600 dark:text-indigo-400">{{ posts|length }}</span>건)
+            </p>
+        </div>
+        <button @click="openWriteModal = true" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm shadow-lg shadow-indigo-500/25 transition cursor-pointer">
+            <span>✏️ 새 글 쓰기</span>
+        </button>
+    </div>
+
+    <!-- 게시글 카드 리스트 -->
+    <div class="bg-white dark:bg-slate-800/90 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <div class="divide-y divide-slate-100 dark:divide-slate-700/60">
+            {% for post in posts %}
+            <a href="/board/{{ board.bo_table }}/{{ post.wr_id }}" class="block p-5 hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition group">
+                <div class="flex items-center justify-between gap-4">
+                    <div class="flex items-center gap-4 min-w-0">
+                        {% if post.wr_1 %}
+                        <img src="{{ post.wr_1 }}" alt="thumb" class="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0">
+                        {% endif %}
+                        <div class="space-y-1 min-w-0">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">#{{ post.wr_id }}</span>
+                                <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition truncate">
+                                    {{ post.wr_subject }}
+                                </h2>
+                                {% if post.wr_1 %}
+                                <span class="text-xs text-emerald-600 dark:text-emerald-400 font-medium">🖼️ WebP</span>
+                                {% endif %}
+                                {% if post.wr_comment > 0 %}
+                                <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">[{{ post.wr_comment }}]</span>
+                                {% endif %}
+                            </div>
+                            <p class="text-sm text-slate-500 dark:text-slate-400 line-clamp-1">
+                                {{ post.wr_content }}
+                            </p>
+                        </div>
+                    </div>
+                    <div class="text-right shrink-0 space-y-1">
+                        <div class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ post.wr_name }}</div>
+                        <div class="text-xs text-slate-400">조회 {{ post.wr_hit }} · {{ post.wr_datetime.strftime('%Y-%m-%d %H:%M') if post.wr_datetime else '' }}</div>
+                    </div>
+                </div>
+            </a>
+            {% else %}
+            <div class="p-12 text-center text-slate-400">등록된 게시글이 없습니다. 첫 글을 작성해 보세요!</div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- 모던 글쓰기 모달 (WebP 이미지 업로드 지원) -->
+    <div x-show="openWriteModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+        <div @click.away="openWriteModal = false" class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-lg overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+                <h3 class="font-bold text-lg">{{ board.bo_subject }} 글쓰기</h3>
+                <button @click="openWriteModal = false" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form action="/board/{{ board.bo_table }}/write" method="post" enctype="multipart/form-data" class="p-6 space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">작성자</label>
+                    <input type="text" name="wr_name" value="{{ request.session.get('mb_nick', '세진') }}" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">제목</label>
+                    <input type="text" name="wr_subject" placeholder="제목을 입력하세요" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">내용</label>
+                    <textarea name="wr_content" rows="4" placeholder="내용을 입력하세요..." required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">🖼️ 이미지 첨부 (자동 WebP 압축 변환)</label>
+                    <input type="file" name="image_file" accept="image/*" @change="const file = $event.target.files[0]; if (file) previewUrl = URL.createObjectURL(file)" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-600 hover:file:bg-indigo-100">
+                    <template x-if="previewUrl">
+                        <img :src="previewUrl" class="mt-3 max-h-40 rounded-xl border border-slate-200 object-contain">
+                    </template>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="openWriteModal = false" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700">취소</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-500/20 cursor-pointer">등록하기</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+EOF
+
+# 3. board_view.html 업데이트 (변환된 WebP 이미지 본문 표시)
+cat << 'EOF' > templates/board_view.html
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-6">
+    <article class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6 sm:p-8">
+        <div class="border-b border-slate-100 dark:border-slate-700 pb-5 mb-6">
+            <div class="flex items-center gap-2 mb-2">
+                <a href="/board/{{ board.bo_table }}" class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 hover:underline">
+                    {{ board.bo_subject }}
+                </a>
+                <span class="text-xs text-slate-400">#{{ post.wr_id }}</span>
+            </div>
+            <h1 class="text-2xl font-bold text-slate-900 dark:text-white">{{ post.wr_subject }}</h1>
+            <div class="flex items-center justify-between text-xs text-slate-500 mt-4">
+                <span>작성자: <strong class="text-slate-700 dark:text-slate-200">{{ post.wr_name }}</strong></span>
+                <span>조회 {{ post.wr_hit }} · {{ post.wr_datetime.strftime('%Y-%m-%d %H:%M:%S') if post.wr_datetime else '' }}</span>
+            </div>
+        </div>
+
+        {% if post.wr_1 %}
+        <div class="mb-6">
+            <img src="{{ post.wr_1 }}" alt="첨부 이미지" class="rounded-2xl max-h-[520px] w-auto border border-slate-200 dark:border-slate-700 shadow-sm">
+            <span class="inline-block mt-2 text-xs text-emerald-600 dark:text-emerald-400 font-medium">✨ GS-Board WebP 자동 최적화 이미지</span>
+        </div>
+        {% endif %}
+
+        <div class="prose dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed min-h-[120px]">{{ post.wr_content }}</div>
+
+        <div class="mt-8 pt-5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
+            <a href="/board/{{ board.bo_table }}" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-sm font-medium hover:bg-slate-200 transition">← 목록으로</a>
+            <form action="/board/{{ board.bo_table }}/{{ post.wr_id }}/delete" method="post" onsubmit="return confirm('이 게시글을 삭제하시겠습니까?');">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-sm font-medium hover:bg-rose-100 transition cursor-pointer">삭제</button>
+            </form>
+        </div>
+    </article>
+
+    <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6">
+        <h3 class="font-bold text-base mb-4">💬 댓글 ({{ comments|length }})</h3>
+        <div class="space-y-3 mb-6">
+            {% for c in comments %}
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-700/50">
+                <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+                    <strong class="text-slate-700 dark:text-slate-200">{{ c.wr_name }}</strong>
+                    <span>{{ c.wr_datetime.strftime('%Y-%m-%d %H:%M') if c.wr_datetime else '' }}</span>
+                </div>
+                <p class="text-sm text-slate-700 dark:text-slate-300">{{ c.wr_content }}</p>
+            </div>
+            {% else %}
+            <p class="text-xs text-slate-400 py-2">첫 번째 댓글을 남겨보세요.</p>
+            {% endfor %}
+        </div>
+
+        <form action="/board/{{ board.bo_table }}/{{ post.wr_id }}/comment" method="post" class="flex gap-2">
+            <input type="text" name="wr_name" value="{{ request.session.get('mb_nick', '세진') }}" required class="w-24 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+            <input type="text" name="wr_content" placeholder="댓글을 입력하세요..." required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shrink-0 cursor-pointer">등록</button>
+        </form>
+    </section>
+</div>
+{% endblock %}
+EOF
+
+Step 5. 로그인(login.html) 및 관리자 대시보드(admin_dashboard.html) 템플릿 생성
+
+# 1. 로그인 화면 템플릿
+cat << 'EOF' > templates/login.html
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-md mx-auto mt-10 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-8">
+    <div class="text-center mb-6">
+        <h1 class="text-2xl font-bold">GS-Board 로그인</h1>
+        <p class="text-xs text-slate-400 mt-1">초기 최고관리자 계정: <strong>admin</strong> / 비밀번호: <strong>1234</strong></p>
+    </div>
+
+    {% if error %}
+    <div class="mb-4 p-3 rounded-xl bg-rose-50 text-rose-600 text-xs font-medium">{{ error }}</div>
+    {% endif %}
+
+    <form action="/login" method="post" class="space-y-4">
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">아이디</label>
+            <input type="text" name="mb_id" value="admin" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">비밀번호</label>
+            <input type="password" name="mb_password" value="1234" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-500/20 cursor-pointer">
+            로그인
+        </button>
+    </form>
+</div>
+{% endblock %}
+EOF
+
+# 2. 모던 관리자 대시보드 템플릿
+cat << 'EOF' > templates/admin_dashboard.html
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-8">
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-bold tracking-tight">⚙️ GS-Board 관리자 대시보드</h1>
+            <p class="text-sm text-slate-500 mt-1">비동기 DB 테이블 동적 생성 및 전체 시스템을 실시간 관리합니다.</p>
+        </div>
+    </div>
+
+    <!-- 상단 요약 통계 카드 -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <div class="text-xs font-semibold text-slate-400 uppercase">활성 게시판 수</div>
+            <div class="text-3xl font-bold text-indigo-600 dark:text-indigo-400 mt-2">{{ boards|length }}개</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <div class="text-xs font-semibold text-slate-400 uppercase">등록된 회원 수</div>
+            <div class="text-3xl font-bold text-emerald-600 dark:text-emerald-400 mt-2">{{ member_count }}명</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <div class="text-xs font-semibold text-slate-400 uppercase">누적 최신글 기록</div>
+            <div class="text-3xl font-bold text-violet-600 dark:text-violet-400 mt-2">{{ new_post_count }}건</div>
+        </div>
+    </div>
+
+    <!-- 새 게시판 동적 생성 폼 -->
+    <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700">
+        <h2 class="text-base font-bold mb-4">➕ 새 게시판 즉시 생성 (Dynamic Table Factory)</h2>
+        <form action="/admin/board/create" method="post" class="flex flex-col sm:flex-row gap-3">
+            <input type="text" name="bo_table" placeholder="게시판 영문 ID (예: notice, gallery)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+            <input type="text" name="bo_subject" placeholder="게시판 한글 이름 (예: 공지사항, 사진갤러리)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+            <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shrink-0 cursor-pointer">
+                게시판 생성
+            </button>
+        </form>
+    </div>
+
+    <!-- 현재 게시판 목록 -->
+    <div class="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-700 font-bold text-base">📋 전체 게시판 현황</div>
+        <div class="divide-y divide-slate-100 dark:divide-slate-700">
+            {% for b in boards %}
+            <div class="px-6 py-4 flex items-center justify-between">
+                <div>
+                    <span class="font-semibold text-slate-900 dark:text-white">{{ b.bo_subject }}</span>
+                    <span class="ml-2 text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-500">g6_write_{{ b.bo_table }}</span>
+                </div>
+                <div class="flex items-center gap-4 text-xs text-slate-500">
+                    <span>글 {{ b.bo_count_write }} · 댓글 {{ b.bo_count_comment }}</span>
+                    <a href="/board/{{ b.bo_table }}" class="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-semibold hover:underline">바로가기 →</a>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+EOF
+
+Step 6. main.py 업데이트 (세션 미들웨어, 정적 파일 서빙, 초기 최고관리자 자동 생성)
+마지막으로 main.py에 세션 미들웨어와 /data 이미지 경로를 마운트하고, 서버 시작 시 
+최고관리자 계정(admin / 1234)을 자동으로 시드(Seed)하도록 연결합니다.
+
+cat << 'EOF' > main.py
+import os
+import sys
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+from sqlalchemy import text, select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+import redis.asyncio as redis
+
+from core.config import settings
+from core.database import async_engine, AsyncSessionLocal, get_async_db, Base
+from core.models import Config, Member, BoardGroup, Board, get_dynamic_write_model
+from api.board import router as board_router
+from api.admin import router as admin_router, hash_pw
+
+redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print(f"🚀 [{settings.APP_NAME}] Starting on Python {sys.version}")
+    WriteFree = get_dynamic_write_model("free")
+    
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    
+    async with AsyncSessionLocal() as session:
+        # 기존 등록된 모든 동적 게시판의 모델을 메모리에 로드 및 테이블 보장
+        existing_boards = (await session.scalars(select(Board.bo_table))).all()
+        for bo_table in existing_boards:
+            wm = get_dynamic_write_model(bo_table)
+            async with async_engine.begin() as conn:
+                await conn.run_sync(wm.__table__.create, checkfirst=True)
+
+        cfg_exists = await session.scalar(select(func.count()).select_from(Config))
+        if not cfg_exists:
+            session.add(Config(cf_title="GS-Board (Gemini & Sejin)", cf_admin="admin"))
+
+        # 최고관리자(admin / 1234) 계정 자동 생성
+        admin_exists = await session.scalar(select(Member).where(Member.mb_id == "admin"))
+        if not admin_exists:
+            session.add(Member(
+                mb_id="admin",
+                mb_password=hash_pw("1234"),
+                mb_name="세진",
+                mb_nick="최고관리자",
+                mb_level=10,
+                mb_point=10000,
+            ))
+
+        grp_exists = await session.scalar(select(func.count()).select_from(BoardGroup).where(BoardGroup.gr_id == "community"))
+        if not grp_exists:
+            session.add(BoardGroup(gr_id="community", gr_subject="커뮤니티"))
+            
+        bo_exists = await session.scalar(select(func.count()).select_from(Board).where(Board.bo_table == "free"))
+        if not bo_exists:
+            session.add(Board(bo_table="free", gr_id="community", bo_subject="자유게시판"))
+            session.add(WriteFree(
+                wr_num=-1,
+                wr_parent=1,
+                wr_subject="🎉 GS보드(100% Pure Async) 첫 번째 게시글입니다!",
+                wr_content="SQLAlchemy 2.0 비동기 ORM과 Tailwind CSS 기반의 새로운 UI가 결합된 첫 화면입니다.\n우측 상단의 새 글 쓰기 버튼을 눌러 테스트해 보세요!",
+                wr_name="최고관리자",
+                mb_id="admin"
+            ))
+        await session.commit()
+        
+    yield
+    await async_engine.dispose()
+    await redis_client.aclose()
+
+app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
+
+# 세션 미들웨어 탑재 (로그인 유지용)
+app.add_middleware(SessionMiddleware, secret_key="gs-board-super-secret-key")
+
+# 업로드 이미지(/data) 및 정적 파일(/static) 서빙
+os.makedirs("data/file", exist_ok=True)
+os.makedirs("static", exist_ok=True)
+app.mount("/data", StaticFiles(directory="data"), name="data")
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+# 라우터 등록
+app.include_router(board_router)
+app.include_router(admin_router)
+
+@app.get("/")
+async def root():
+    return RedirectResponse(url="/board/free")
+
+@app.get("/api/status")
+async def system_status(db: AsyncSession = Depends(get_async_db)):
+    result = await db.execute(text("SELECT VERSION()"))
+    mysql_version = result.scalar()
+    await redis_client.set("gs_status", "Pure Async Active!")
+    redis_status = await redis_client.get("gs_status")
+
+    return {
+        "project": settings.APP_NAME,
+        "python_version": sys.version.split()[0],
+        "mysql_version": mysql_version,
+        "redis_status": redis_status,
+    }
+EOF
+
+Step 7. 도커 재빌드 및 3대 신기능 체험하기!
+Pillow와 itsdangerous 패키지가 새로 추가되었으므로 아래 명령어로 컨테이너를 한 번 재빌드합니다.
+
+sudo docker compose up -d --build
+

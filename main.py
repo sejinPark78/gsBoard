@@ -1,0 +1,167 @@
+import os
+import re
+import sys
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+from sqlalchemy import text, select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+import redis.asyncio as redis
+
+from core.config import settings
+from core.database import async_engine, AsyncSessionLocal, get_async_db, Base
+from core.models import Config, Member, BoardGroup, Board, BoardFile, Popular, get_dynamic_write_model
+from api.board import router as board_router, extract_thumbnail_from_post
+from api.admin import router as admin_router, hash_pw
+
+redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+templates = Jinja2Templates(directory="templates")
+
+
+def is_ip_blocked(client_ip: str, intercept_rules: str) -> bool:
+    if not client_ip or not intercept_rules:
+        return False
+    for line in intercept_rules.splitlines():
+        rule = line.strip()
+        if not rule:
+            continue
+        pattern = "^" + re.escape(rule).replace(r"\+", "[0-9]+") + "$"
+        if re.match(pattern, client_ip):
+            return True
+    return False
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print(f"🚀 [{settings.APP_NAME}] Starting on Python {sys.version}")
+    
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    
+    async with AsyncSessionLocal() as session:
+        # DB에 등록된 모든 기존 게시판(비봉중앙교회 게시판 포함) 동적 모델 활성화
+        existing_boards = (await session.scalars(select(Board.bo_table))).all()
+        for bo_table in existing_boards:
+            wm = get_dynamic_write_model(bo_table)
+            async with async_engine.begin() as conn:
+                await conn.run_sync(wm.__table__.create, checkfirst=True)
+
+        # 테스트 편의를 위해 admin 계정이 있으면 비밀번호를 1234로 보장(또는 생성)
+        admin_member = await session.scalar(select(Member).where(Member.mb_id == "admin"))
+        if not admin_member:
+            session.add(Member(
+                mb_id="admin",
+                mb_password=hash_pw("1234"),
+                mb_name="세진",
+                mb_nick="최고관리자",
+                mb_level=10,
+                mb_point=10000,
+            ))
+        else:
+            admin_member.mb_password = hash_pw("1234")
+            admin_member.mb_level = 10
+
+        await session.commit()
+        
+    yield
+    await async_engine.dispose()
+    await redis_client.aclose()
+
+app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def ip_intercept_middleware(request: Request, call_next):
+    client_ip = request.client.host if request.client else ""
+    if client_ip and not request.url.path.startswith("/static"):
+        async with AsyncSessionLocal() as session:
+            intercept_ip = await session.scalar(select(Config.cf_intercept_ip).limit(1))
+            if intercept_ip and is_ip_blocked(client_ip, intercept_ip):
+                return PlainTextResponse("접근이 차단된 IP입니다. (Blocked by GS-Board Security)", status_code=403)
+    return await call_next(request)
+
+
+app.add_middleware(SessionMiddleware, secret_key="gs-board-super-secret-key")
+
+os.makedirs("data/file", exist_ok=True)
+os.makedirs("static", exist_ok=True)
+app.mount("/data", StaticFiles(directory="data"), name="data")
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+app.include_router(board_router)
+app.include_router(admin_router)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def portal_home(request: Request, db: AsyncSession = Depends(get_async_db)):
+    config = await db.scalar(select(Config).limit(1))
+    boards = (await db.scalars(select(Board).order_by(Board.bo_order.asc(), Board.bo_table.asc()))).all()
+
+    board_widgets = []
+    gallery_posts = []
+
+    for b in boards:
+        WriteModel = get_dynamic_write_model(b.bo_table)
+        try:
+            posts = (await db.scalars(
+                select(WriteModel)
+                .where(WriteModel.wr_is_comment == 0)
+                .order_by(WriteModel.wr_id.desc())
+                .limit(5)
+            )).all()
+        except Exception:
+            continue
+
+        # 각 게시글의 썸네일(기존 첨부파일 또는 유튜브 썸네일) 자동 감지
+        for p in posts:
+            if not p.wr_1:
+                bf = await db.scalar(
+                    select(BoardFile.bf_file).where(
+                        BoardFile.bo_table == b.bo_table,
+                        BoardFile.wr_id == p.wr_id,
+                        BoardFile.bf_file != "",
+                    ).limit(1)
+                )
+                p.wr_1 = f"/data/file/{b.bo_table}/{bf}" if bf else extract_thumbnail_from_post(p)
+            if p.wr_1 and len(gallery_posts) < 8:
+                gallery_posts.append({"bo_table": b.bo_table, "bo_subject": b.bo_subject, "post": p})
+
+        board_widgets.append({"board": b, "posts": posts})
+
+    pop_stmt = (
+        select(Popular.pp_word, func.count(Popular.pp_id).label("cnt"))
+        .group_by(Popular.pp_word)
+        .order_by(func.count(Popular.pp_id).desc())
+        .limit(7)
+    )
+    popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={
+            "config": config,
+            "board_widgets": board_widgets,
+            "gallery_posts": gallery_posts[:4],
+            "popular_keywords": popular_keywords,
+            "title": f"{config.cf_title if config else 'GS-Board'} - 포털 홈",
+        },
+    )
+
+
+@app.get("/api/status")
+async def system_status(db: AsyncSession = Depends(get_async_db)):
+    result = await db.execute(text("SELECT VERSION()"))
+    mysql_version = result.scalar()
+    await redis_client.set("gs_status", "Pure Async Active!")
+    redis_status = await redis_client.get("gs_status")
+
+    return {
+        "project": settings.APP_NAME,
+        "python_version": sys.version.split()[0],
+        "mysql_version": mysql_version,
+        "redis_status": redis_status,
+    }

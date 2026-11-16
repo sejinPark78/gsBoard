@@ -1,0 +1,507 @@
+1. 실제 사이트의 이메일 인증 작동 원리 (4단계)
+1차 정규식(Regex) 및 도메인 검사: adc@닷컴처럼 영문 도메인 형식(@domain.com)이 아니거나 일회용 가짜 이메일 도메인인 경우 회원가입 폼 제출 즉시 튕겨냅니다.
+
+미인증 상태로 임시 저장 & 토큰 생성: 가입 시 바로 로그인시키지 않고, 난수 토큰(예: a8f9d2...)을 생성해 mb_email_certify2 컬럼에 저장합니다 (mb_email_certify는 비워둠).
+
+비동기(BackgroundTasks) 인증 메일 발송: FastAPI의 비동기 백그라운드 태스크를 이용해 회원 이메일로 http://서버주소/verify-email?mb_id=아이디&token=난수토큰 형태의 [이메일 인증 완료하기] 버튼이 담긴 HTML 메일을 발송합니다. (메일 발송을 기다리지 않아 화면은 0.1초 만에 넘어갑니다.)
+
+링크 클릭 시 계정 활성화: 사용자가 자기 메일함에서 버튼을 누르면, 서버가 토큰 일치 여부를 확인한 뒤 mb_email_certify에 현재 시간을 기록하고 정식 로그인을 허용합니다.
+
+2. GS보드에 이메일 정규식 검증 + 인증 링크 시스템 즉시 탑재하기
+아직 외부 메일 서버(Gmail SMTP) 비밀번호를 설정하지 않은 개발/테스트 상태에서도 바로 체험하실 수 있도록, 1) SMTP 설정이 있으면 실제 이메일을 발송하고, 2) 설정이 없으면 화면(개발자용 미리보기 박스)에 인증 확인 버튼을 즉시 띄워주는 하이브리드 방식으로 구현해 드리겠습니다.
+
+Step 1. core/config.py에 이메일(SMTP) 설정 항목 추가
+나중에 구글 Gmail 앱 비밀번호만 .env에 넣으면 실제 메일이 날아가도록 설정 클래스를 확장합니다.
+
+cd ~/gs-board
+
+cat << 'EOF' > core/config.py
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from functools import lru_cache
+
+class Settings(BaseSettings):
+    APP_NAME: str = "GS-Board"
+    DEBUG: bool = True
+    
+    DB_HOST: str = "db"
+    DB_PORT: int = 3306
+    DB_USER: str = "gnuuser"
+    DB_PASSWORD: str = "gnupassword"
+    DB_NAME: str = "gnuboard"
+    DB_TABLE_PREFIX: str = "g6_"
+    
+    REDIS_URL: str = "redis://redis:6379/0"
+
+    # 이메일 인증 발송용 SMTP 설정 (.env에서 설정 가능)
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""      # 예: mychurch@gmail.com
+    SMTP_PASSWORD: str = ""  # 구글 16자리 앱 비밀번호
+
+    @property
+    def async_database_url(self) -> str:
+        return (
+            f"mysql+asyncmy://{self.DB_USER}:{self.DB_PASSWORD}"
+            f"@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}?charset=utf8mb4"
+        )
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+settings = get_settings()
+EOF
+
+Step 2. api/admin.py에 가짜 이메일 차단 + 비동기 인증메일 발송 + 인증확인 라우터 탑재
+adc@닷컴 같은 잘못된 이메일 형식을 정규식(EMAIL_REGEX)으로 즉시 차단합니다.
+
+가입 시 인증 토큰을 만들고, /verify-email 엔드포인트에서 클릭 한 번으로 계정을 활성화합니다.
+
+미인증 회원이 로그인하려고 하면 *"이메일 인증을 먼저 완료해 주세요"*라고 안내합니다.
+
+cat << 'EOF' > api/admin.py
+import hashlib
+import re
+import secrets
+import smtplib
+from datetime import datetime
+from email.message import EmailMessage
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.config import settings
+from core.database import get_async_db, async_engine
+from core.models import Config, Board, BoardGroup, Member, BoardNew, Popular, get_dynamic_write_model
+
+router = APIRouter(tags=["admin"])
+templates = Jinja2Templates(directory="templates")
+
+# 엄격한 영문/표준 이메일 정규식 (adc@닷컴 같은 비표준 도메인 원천 차단)
+EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+
+
+def hash_pw(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+
+def send_verification_email_task(to_email: str, mb_nick: str, verify_url: str):
+    """백그라운드에서 실제 인증 이메일을 발송합니다 (SMTP 설정 시 작동)."""
+    if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+        print(f"📧 [이메일 인증 링크 발급] 수신자: {to_email} | 인증 URL: {verify_url}")
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = f"[{settings.APP_NAME}] 회원가입 이메일 인증을 완료해 주세요"
+    msg["From"] = settings.SMTP_USER
+    msg["To"] = to_email
+    msg.set_content(f"안녕하세요 {mb_nick}님,\n아래 링크를 클릭하여 이메일 인증을 완료해 주세요:\n{verify_url}")
+    msg.add_alternative(
+        f"""
+        <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
+            <h2 style="color: #4f46e5;">{settings.APP_NAME} 이메일 본인 인증</h2>
+            <p>안녕하세요 <strong>{mb_nick}</strong>님! 가입을 완료하려면 아래 확인 버튼을 눌러주세요.</p>
+            <div style="margin: 28px 0;">
+                <a href="{verify_url}" style="background: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 10px; font-weight: bold;">
+                    ✅ 이메일 인증 확인 및 가입 완료
+                </a>
+            </div>
+            <p style="font-size: 12px; color: #64748b;">버튼이 작동하지 않으면 아래 주소를 브라우저에 복사해 붙여넣으세요:<br>{verify_url}</p>
+        </div>
+        """,
+        subtype="html",
+    )
+    try:
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+            server.starttls()
+            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"⚠️ 이메일 발송 실패: {e}")
+
+
+# 1. 로그인 화면 및 처리 (이메일 미인증 계정 차단 포함)
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request, verified: int = 0):
+    msg = "✅ 이메일 인증이 완료되었습니다! 이제 로그인하실 수 있습니다." if verified else None
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"title": "로그인 - GS-Board", "error": None, "success": msg},
+    )
+
+
+@router.post("/login", response_class=HTMLResponse)
+async def login_submit(
+    request: Request,
+    mb_id: str = Form(...),
+    mb_password: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
+    if not member or member.mb_password != hash_pw(mb_password):
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"title": "로그인 - GS-Board", "error": "아이디 또는 비밀번호가 일치하지 않습니다.", "success": None},
+        )
+
+    # 최고관리자(레벨 10)가 아닌데 이메일 인증 토큰(mb_email_certify2)이 남아있고 인증일시(mb_email_certify)가 없으면 차단
+    if member.mb_level < 10 and member.mb_email_certify2 and not member.mb_email_certify:
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={
+                "title": "로그인 - GS-Board",
+                "error": f"아직 이메일 인증이 완료되지 않았습니다. ({member.mb_email} 메일함을 확인해 주세요)",
+                "success": None,
+            },
+        )
+
+    request.session["mb_id"] = member.mb_id
+    request.session["mb_nick"] = member.mb_nick
+    request.session["mb_level"] = member.mb_level
+    return RedirectResponse(url="/" if member.mb_level < 10 else "/admin", status_code=303)
+
+
+# 2. 비동기 회원가입 화면 및 이메일 검증/인증토큰 발급
+@router.get("/register", response_class=HTMLResponse)
+async def register_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="register.html",
+        context={"title": "회원가입 - GS-Board", "error": None, "verify_preview_url": None},
+    )
+
+
+@router.post("/register", response_class=HTMLResponse)
+async def register_submit(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    mb_id: str = Form(...),
+    mb_password: str = Form(...),
+    mb_nick: str = Form(...),
+    mb_email: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    clean_id = "".join(c for c in mb_id.lower() if c.isalnum() or c == "_")
+    if len(clean_id) < 3:
+        return templates.TemplateResponse(
+            request=request,
+            name="register.html",
+            context={"title": "회원가입 - GS-Board", "error": "아이디는 영문/숫자 3자 이상이어야 합니다.", "verify_preview_url": None},
+        )
+
+    # 이메일 정규식 검증 (adc@닷컴 등 차단)
+    clean_email = mb_email.strip().lower()
+    if not EMAIL_REGEX.match(clean_email):
+        return templates.TemplateResponse(
+            request=request,
+            name="register.html",
+            context={
+                "title": "회원가입 - GS-Board",
+                "error": "유효하지 않은 이메일 형식입니다. (예: user@example.com 형태로 정확히 입력해 주세요)",
+                "verify_preview_url": None,
+            },
+        )
+
+    # 아이디 및 이메일 중복 검사
+    id_exists = await db.scalar(select(Member).where(Member.mb_id == clean_id))
+    if id_exists:
+        return templates.TemplateResponse(
+            request=request,
+            name="register.html",
+            context={"title": "회원가입 - GS-Board", "error": "이미 사용 중인 아이디입니다.", "verify_preview_url": None},
+        )
+
+    email_exists = await db.scalar(select(Member).where(Member.mb_email == clean_email))
+    if email_exists:
+        return templates.TemplateResponse(
+            request=request,
+            name="register.html",
+            context={"title": "회원가입 - GS-Board", "error": "이미 가입된 이메일 주소입니다.", "verify_preview_url": None},
+        )
+
+    # 보안 인증 토큰 발급
+    token = secrets.token_urlsafe(24)
+    new_member = Member(
+        mb_id=clean_id,
+        mb_password=hash_pw(mb_password),
+        mb_name=mb_nick,
+        mb_nick=mb_nick,
+        mb_email=clean_email,
+        mb_level=2,
+        mb_point=1000,
+        mb_email_certify=None,       # 아직 미인증 상태
+        mb_email_certify2=token,     # 인증 토큰 저장
+        mb_ip=request.client.host if request.client else "127.0.0.1",
+    )
+    db.add(new_member)
+    await db.commit()
+
+    base_url = str(request.base_url).rstrip("/")
+    verify_url = f"{base_url}/verify-email?mb_id={clean_id}&token={token}"
+
+    # FastAPI 비동기 백그라운드 큐로 인증 메일 발송
+    background_tasks.add_task(send_verification_email_task, clean_email, mb_nick, verify_url)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="register.html",
+        context={
+            "title": "이메일 인증 대기 - GS-Board",
+            "error": None,
+            "registered_email": clean_email,
+            "verify_preview_url": verify_url,
+            "smtp_configured": bool(settings.SMTP_USER and settings.SMTP_PASSWORD),
+        },
+    )
+
+
+# 3. 이메일 인증 링크 클릭 시 계정 활성화 처리
+@router.get("/verify-email")
+async def verify_email(
+    request: Request,
+    mb_id: str,
+    token: str,
+    db: AsyncSession = Depends(get_async_db),
+):
+    member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
+    if not member or member.mb_email_certify2 != token:
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"title": "인증 실패 - GS-Board", "error": "유효하지 않거나 이미 만료된 인증 링크입니다.", "success": None},
+        )
+
+    # 인증 완료 기록 및 토큰 비우기
+    member.mb_email_certify = datetime.now()
+    member.mb_email_certify2 = ""
+    await db.commit()
+
+    # 인증 완료 즉시 자동 로그인시켜 홈으로 이동
+    request.session["mb_id"] = member.mb_id
+    request.session["mb_nick"] = member.mb_nick
+    request.session["mb_level"] = member.mb_level
+    return RedirectResponse(url="/", status_code=303)
+
+
+@router.get("/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/", status_code=303)
+
+
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dashboard(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    config = await db.scalar(select(Config).limit(1))
+    boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    member_count = await db.scalar(select(func.count()).select_from(Member))
+    new_post_count = await db.scalar(select(func.count()).select_from(BoardNew))
+    popular_words = (await db.scalars(select(Popular).order_by(Popular.pp_id.desc()).limit(20))).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_dashboard.html",
+        context={
+            "title": "관리자 대시보드 - GS-Board",
+            "config": config,
+            "boards": boards,
+            "member_count": member_count,
+            "new_post_count": new_post_count,
+            "popular_words": popular_words,
+        },
+    )
+
+
+@router.post("/admin/config/update")
+async def admin_update_config(
+    request: Request,
+    cf_title: str = Form(...),
+    cf_intercept_ip: str = Form(default=""),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    config = await db.scalar(select(Config).limit(1))
+    if config:
+        config.cf_title = cf_title.strip()
+        config.cf_intercept_ip = cf_intercept_ip.strip()
+        await db.commit()
+
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/board/create")
+async def admin_create_board(
+    request: Request,
+    bo_table: str = Form(...),
+    bo_subject: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    clean_table = "".join(c for c in bo_table.lower() if c.isalnum() or c == "_")
+    exists = await db.scalar(select(Board).where(Board.bo_table == clean_table))
+    if not exists and clean_table:
+        db.add(Board(bo_table=clean_table, gr_id="community", bo_subject=bo_subject))
+        await db.commit()
+
+        WriteModel = get_dynamic_write_model(clean_table)
+        async with async_engine.begin() as conn:
+            await conn.run_sync(WriteModel.__table__.create, checkfirst=True)
+
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/popular/{pp_id}/delete")
+async def admin_delete_popular(
+    pp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+    await db.execute(delete(Popular).where(Popular.pp_id == pp_id))
+    await db.commit()
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/popular/clear")
+async def admin_clear_popular(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+    await db.execute(delete(Popular))
+    await db.commit()
+    return RedirectResponse(url="/admin", status_code=303)
+EOF
+
+Step 3. templates/register.html 및 templates/login.html 업데이트
+이메일을 필수로 입력받도록 바꾸고, 가입 버튼을 누르면 "인증 메일이 발송되었습니다! 확인 버튼을 눌러 계정을 활성화하세요" 안내 창이 뜨도록 업데이트합니다.
+
+# 1. register.html 업데이트 (이메일 필수 검증 + 인증 확인 화면)
+cat << 'EOF' > templates/register.html
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-md mx-auto mt-10 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-8">
+    {% if verify_preview_url %}
+    <!-- 가입 신청 완료 & 이메일 인증 안내 화면 -->
+    <div class="text-center space-y-4">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-950 flex items-center justify-center text-2xl">📧</div>
+        <h1 class="text-xl font-bold">이메일 인증을 완료해 주세요!</h1>
+        <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            <strong class="text-indigo-600 dark:text-indigo-400">{{ registered_email }}</strong> 주소로 인증 메일을 발송했습니다.<br>
+            메일함에서 <strong>[이메일 인증 확인]</strong> 버튼을 누르면 계정이 즉시 활성화됩니다.
+        </p>
+
+        {% if not smtp_configured %}
+        <div class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-left space-y-2 mt-4">
+            <div class="text-xs font-bold text-amber-700 dark:text-amber-400">🛠️ 로컬 개발/테스트 모드 (SMTP 미설정)</div>
+            <p class="text-[11px] text-amber-600 dark:text-amber-300">
+                현재 <code>.env</code>에 실제 메일 서버(SMTP)가 설정되어 있지 않아, 메일함 대신 아래 버튼을 누르면 실제 이메일의 확인 버튼을 누른 것과 똑같이 즉시 인증 및 가입이 완료됩니다!
+            </p>
+            <a href="{{ verify_preview_url }}" class="block w-full text-center py-2.5 mt-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md transition">
+                ✅ [이메일 인증 확인] 버튼 클릭 시뮬레이션
+            </a>
+        </div>
+        {% endif %}
+
+        <div class="pt-4">
+            <a href="/login" class="text-xs text-slate-400 hover:underline">로그인 화면으로 이동 →</a>
+        </div>
+    </div>
+
+    {% else %}
+    <!-- 기본 회원가입 입력 폼 -->
+    <div class="text-center mb-6">
+        <h1 class="text-2xl font-bold">✨ GS-Board 회원가입</h1>
+        <p class="text-xs text-slate-400 mt-1">실제 이메일 인증을 거쳐야 계정이 활성화됩니다.</p>
+    </div>
+
+    {% if error %}
+    <div class="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-medium">{{ error }}</div>
+    {% endif %}
+
+    <form action="/register" method="post" class="space-y-4">
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">아이디 (영문/숫자 3자 이상)</label>
+            <input type="text" name="mb_id" placeholder="예: sejin78" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">비밀번호</label>
+            <input type="password" name="mb_password" placeholder="비밀번호 입력" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">닉네임 (화면에 표시될 이름)</label>
+            <input type="text" name="mb_nick" placeholder="예: 세진목사님" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">이메일 (필수 · 본인 인증용)</label>
+            <input type="email" name="mb_email" placeholder="example@gmail.com" required pattern="[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}" title="영문 표준 이메일 주소를 입력해 주세요 (예: user@gmail.com)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-500/20 cursor-pointer">
+            인증 메일 발송 및 가입 신청
+        </button>
+    </form>
+    <div class="mt-4 text-center text-xs text-slate-400">
+        이미 계정이 있으신가요? <a href="/login" class="text-indigo-600 font-semibold hover:underline">로그인하기</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+EOF
+
+# 2. login.html 업데이트 (인증 완료 안내 메시지 지원)
+cat << 'EOF' > templates/login.html
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-md mx-auto mt-10 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-8">
+    <div class="text-center mb-6">
+        <h1 class="text-2xl font-bold">GS-Board 로그인</h1>
+        <p class="text-xs text-slate-400 mt-1">초기 최고관리자 계정: <strong>admin</strong> / 비밀번호: <strong>1234</strong></p>
+    </div>
+
+    {% if error %}
+    <div class="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-medium">{{ error }}</div>
+    {% endif %}
+    {% if success %}
+    <div class="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 text-xs font-medium">{{ success }}</div>
+    {% endif %}
+
+    <form action="/login" method="post" class="space-y-4">
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">아이디</label>
+            <input type="text" name="mb_id" value="admin" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">비밀번호</label>
+            <input type="password" name="mb_password" value="1234" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-500/20 cursor-pointer">
+            로그인
+        </button>
+    </form>
+    <div class="mt-4 text-center text-xs text-slate-400">
+        새 계정을 만드시겠어요? <a href="/register" class="text-indigo-600 font-semibold hover:underline">회원가입</a>
+    </div>
+</div>
+{% endblock %}
+EOF
+
+sudo docker compose restart web
+

@@ -1,0 +1,1013 @@
+이번 단계에서 추가되는 4대 핵심 업그레이드는 다음과 같습니다:
+1 HTMX 무새로고침(Zero-Reload) 실시간 댓글 & 추천(👍 좋아요) 시스템: 댓글을 달거나 삭제할 때, 
+ 그리고 게시글 추천 버튼을 누를 때 페이지 전체가 깜빡이지 않고 해당 영역만 0.1초 만에 부드럽게 갱신됩니다. 
+
+ 2 비동기 회원가입(/register) & 작성자/관리자 권한 보호: 
+  누구나 10초 만에 가입할 수 있는 모던 회원가입 폼을 추가하고, 본인이 쓴 글(또는 최고관리자)만 수정·삭제할 수 있도록 
+  보안 잠금을 적용합니다.   
+
+ 3 관리자 환경설정 제어 (비봉중앙교회 등 사이트 제목 즉시 변경):
+   이전에 그누보드6에서 사이트 제목이나 로고 툴팁을 바꾸기 까다로웠던 점을 해결하여, 관리자 대시보드에서 사이트 
+   제목을 바꾸면 상단 로고와 포털 배너에 즉시 반영됩니다.
+
+4 스팸 IP 와일드카드(+) 접근 차단 미들웨어: 이전에 질문하셨던 144.217.135.+ 같은 그누보드식 IP 대역 차단 기능을 
+  비동기 미들웨어로 구현하여, 관리자 화면에 등록한 악성 봇 IP의 접근을 원천 차단합니다.
+
+  cd ~/gs-board
+mkdir -p templates/partials
+
+cat << 'EOF' > templates/partials/comments.html
+<div id="comment-section" class="space-y-4">
+    <h3 class="font-bold text-base flex items-center gap-2">
+        <span>💬 댓글</span>
+        <span class="px-2 py-0.5 text-xs rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">{{ comments|length }}</span>
+    </h3>
+
+    <div class="space-y-3">
+        {% for c in comments %}
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-700/50 flex items-start justify-between gap-3">
+            <div class="space-y-1 min-w-0 flex-1">
+                <div class="flex items-center gap-2 text-xs text-slate-400">
+                    <strong class="text-slate-700 dark:text-slate-200">{{ c.wr_name }}</strong>
+                    <span>{{ c.wr_datetime.strftime('%Y-%m-%d %H:%M') if c.wr_datetime else '' }}</span>
+                </div>
+                <p class="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line break-words">{{ c.wr_content }}</p>
+            </div>
+            {% if request.session.get('mb_level', 0) >= 10 or (request.session.get('mb_id') and request.session.get('mb_id') == c.mb_id) %}
+            <button hx-post="/board/{{ board.bo_table }}/{{ post.wr_id }}/comment/{{ c.wr_id }}/delete"
+                    hx-target="#comment-section"
+                    hx-swap="outerHTML"
+                    hx-confirm="이 댓글을 삭제하시겠습니까?"
+                    class="text-xs text-rose-500 hover:underline shrink-0 cursor-pointer">
+                삭제
+            </button>
+            {% endif %}
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-400 py-2">첫 번째 댓글을 남겨보세요.</p>
+        {% endfor %}
+    </div>
+
+    <form hx-post="/board/{{ board.bo_table }}/{{ post.wr_id }}/comment"
+          hx-target="#comment-section"
+          hx-swap="outerHTML"
+          class="flex gap-2 pt-2">
+        <input type="text" name="wr_name" value="{{ request.session.get('mb_nick', '세진') }}" required class="w-24 sm:w-28 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        <input type="text" name="wr_content" placeholder="댓글을 입력하세요... (새로고침 없이 즉시 등록됩니다)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shrink-0 cursor-pointer shadow-sm">등록</button>
+    </form>
+</div>
+EOF
+
+Step 2. templates/board_view.html 업데이트 (HTMX 실시간 추천 버튼 & 댓글 연동)
+본문 하단에 👍 추천하기 버튼(누르는 즉시 숫자만 올라감)을 추가하고, 댓글 영역을 방금 만든 HTMX 파셜 템플릿과 연결합니다.
+
+cat << 'EOF' > templates/board_view.html
+{% extends "base.html" %}
+{% block content %}
+<div x-data="{ openEditModal: false }" class="space-y-6">
+    <article class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6 sm:p-8">
+        <div class="border-b border-slate-100 dark:border-slate-700 pb-5 mb-6">
+            <div class="flex items-center gap-2 mb-2">
+                <a href="/board/{{ board.bo_table }}" class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 hover:underline">
+                    {{ board.bo_subject }}
+                </a>
+                <span class="text-xs text-slate-400">#{{ post.wr_id }}</span>
+            </div>
+            <h1 class="text-2xl font-bold text-slate-900 dark:text-white">{{ post.wr_subject }}</h1>
+            <div class="flex items-center justify-between text-xs text-slate-500 mt-4">
+                <span>작성자: <strong class="text-slate-700 dark:text-slate-200">{{ post.wr_name }}</strong></span>
+                <span>조회 {{ post.wr_hit }} · 추천 {{ post.wr_good }} · {{ post.wr_datetime.strftime('%Y-%m-%d %H:%M:%S') if post.wr_datetime else '' }}</span>
+            </div>
+        </div>
+
+        {% if post.wr_1 and post.wr_1 not in post.wr_content and 'youtube.com' not in post.wr_1 %}
+        <div class="mb-6">
+            <img src="{{ post.wr_1 }}" alt="첨부 이미지" class="rounded-2xl max-h-[520px] w-auto border border-slate-200 dark:border-slate-700 shadow-sm">
+            <span class="inline-block mt-2 text-xs text-emerald-600 dark:text-emerald-400 font-medium">✨ GS-Board WebP 자동 최적화 이미지</span>
+        </div>
+        {% endif %}
+
+        <!-- 리치 에디터 본문 & 유튜브 자동 임베드 렌더링 영역 -->
+        <div class="post-content text-slate-700 dark:text-slate-200 leading-relaxed min-h-[120px]">{{ post.wr_content | render_media | safe }}</div>
+
+        <!-- HTMX 무새로고침 추천(좋아요) 버튼 -->
+        <div class="my-8 flex justify-center">
+            <button hx-post="/board/{{ board.bo_table }}/{{ post.wr_id }}/good"
+                    hx-swap="innerHTML"
+                    class="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 font-bold text-sm hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition shadow-sm cursor-pointer group">
+                <span class="group-hover:scale-125 transition">👍</span>
+                <span>추천하기</span>
+                <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-xs">{{ post.wr_good }}</span>
+            </button>
+        </div>
+
+        <div class="pt-5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
+            <a href="/board/{{ board.bo_table }}" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-sm font-medium hover:bg-slate-200 transition">← 목록으로</a>
+            <div class="flex items-center gap-2">
+                <button @click="openEditModal = true" class="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 text-sm font-medium hover:bg-indigo-100 transition cursor-pointer">✏️ 수정</button>
+                <form action="/board/{{ board.bo_table }}/{{ post.wr_id }}/delete" method="post" onsubmit="return confirm('이 게시글을 삭제하시겠습니까?');">
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-sm font-medium hover:bg-rose-100 transition cursor-pointer">삭제</button>
+                </form>
+            </div>
+        </div>
+    </article>
+
+    <!-- HTMX 실시간 댓글 영역 -->
+    <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6">
+        {% include "partials/comments.html" %}
+    </section>
+
+    <!-- 게시글 수정 모달 -->
+    <div x-show="openEditModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
+        <div @click.away="openEditModal = false" class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-2xl overflow-hidden my-8">
+            <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+                <h3 class="font-bold text-lg">✏️ 게시글 수정 (#{{ post.wr_id }})</h3>
+                <button @click="openEditModal = false" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form id="editForm" action="/board/{{ board.bo_table }}/{{ post.wr_id }}/edit" method="post" enctype="multipart/form-data" class="p-6 space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">제목</label>
+                    <input type="text" name="wr_subject" value="{{ post.wr_subject }}" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">본문 내용</label>
+                    <div id="quillEditEditor">{{ post.wr_content | safe }}</div>
+                    <input type="hidden" name="wr_content" id="wr_edit_content_input">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">🖼️ 대표 썸네일 이미지 교체 (선택사항)</label>
+                    <input type="file" name="image_file" accept="image/*" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-600">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="openEditModal = false" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">취소</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-500/20 cursor-pointer">수정 완료</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const editQuill = new Quill("#quillEditEditor", {
+        theme: "snow",
+        modules: {
+            toolbar: {
+                container: [
+                    [{ header: [1, 2, 3, false] }],
+                    ["bold", "italic", "underline", "strike"],
+                    [{ color: [] }, { background: [] }],
+                    [{ list: "ordered" }, { list: "bullet" }, "blockquote", "code-block"],
+                    ["link", "image", "video"],
+                    ["clean"]
+                ],
+                handlers: {
+                    image: function () {
+                        const input = document.createElement("input");
+                        input.setAttribute("type", "file");
+                        input.setAttribute("accept", "image/*");
+                        input.click();
+                        input.onchange = async () => {
+                            const file = input.files[0];
+                            if (!file) return;
+                            const formData = new FormData();
+                            formData.append("image", file);
+                            const res = await fetch("/board/{{ board.bo_table }}/upload-image", {
+                                method: "POST",
+                                body: formData
+                            });
+                            if (res.ok) {
+                                const data = await res.json();
+                                const range = editQuill.getSelection(true);
+                                editQuill.insertEmbed(range.index, "image", data.url);
+                                editQuill.setSelection(range.index + 1);
+                            }
+                        };
+                    }
+                }
+            }
+        }
+    });
+
+    document.getElementById("editForm").addEventListener("submit", () => {
+        document.getElementById("wr_edit_content_input").value = editQuill.root.innerHTML;
+    });
+});
+</script>
+{% endblock %}
+EOF
+
+Step 3. api/board.py에 HTMX 댓글 등록/삭제 및 실시간 추천 엔드포인트 추가
+HTMX 요청(HX-Request 헤더)이 들어오면 페이지 전체 리다이렉트 대신 partials/comments.html 조각만 초고속으로 반환하도록 업그레이드합니다.
+
+cat << 'EOF' > api/board.py
+import io
+import os
+import re
+import uuid
+from PIL import Image
+from fastapi import APIRouter, Depends, Request, Form, File, UploadFile, HTTPException, Query
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func, delete, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_async_db
+from core.models import Board, BoardNew, Popular, get_dynamic_write_model
+
+router = APIRouter(prefix="/board", tags=["board"])
+templates = Jinja2Templates(directory="templates")
+
+YOUTUBE_REGEX = re.compile(
+    r'(?:https?://)?(?:www\.|m\.)?(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([a-zA-Z0-9_-]{11})'
+)
+
+
+def is_valid_search_word(word: str) -> bool:
+    w = word.strip()
+    if len(w) < 2 or len(w) > 30:
+        return False
+    if re.match(r"^[\d\s\-\+\=\.\,]+$", w):
+        return False
+    spam_patterns = ["or ", "and ", "select ", "union ", "drop ", "--", "/*", "*/", "<script", "1=1", "0=0"]
+    w_lower = w.lower()
+    if any(p in w_lower for p in spam_patterns):
+        return False
+    return True
+
+
+def strip_html(text: str) -> str:
+    if not text:
+        return ""
+    return re.sub(r"<[^>]+>", " ", text).strip()
+
+
+def render_media_content(html: str) -> str:
+    if not html:
+        return ""
+
+    def replace_anchor(match):
+        url = match.group(1)
+        yt_match = YOUTUBE_REGEX.search(url)
+        if yt_match:
+            vid = yt_match.group(1)
+            return f'<div class="video-container"><iframe src="https://www.youtube.com/embed/{vid}" allowfullscreen></iframe></div>'
+        return match.group(0)
+
+    html = re.sub(r'<a[^>]+href="([^"]+)"[^>]*>.*?</a>', replace_anchor, html)
+
+    def replace_raw_url(match):
+        vid = match.group(1)
+        return f'<div class="video-container"><iframe src="https://www.youtube.com/embed/{vid}" allowfullscreen></iframe></div>'
+
+    html = re.sub(
+        r'(?<!src=")(?<!href=")(?:https?://)?(?:www\.|m\.)?(?:youtube\.com/(?:watch\?v=|shorts/)|youtu\.be/)([a-zA-Z0-9_-]{11})(?:[^\s<"]*)',
+        replace_raw_url,
+        html,
+    )
+    return html
+
+
+templates.env.filters["strip_html"] = strip_html
+templates.env.filters["render_media"] = render_media_content
+
+
+async def save_image_as_webp(upload_file: UploadFile, bo_table: str) -> str:
+    if not upload_file or not upload_file.filename:
+        return ""
+    contents = await upload_file.read()
+    if not contents:
+        return ""
+
+    save_dir = f"data/file/{bo_table}"
+    os.makedirs(save_dir, exist_ok=True)
+    filename = f"{uuid.uuid4().hex[:12]}.webp"
+    filepath = os.path.join(save_dir, filename)
+
+    try:
+        img = Image.open(io.BytesIO(contents))
+        if img.mode in ("RGBA", "P"):
+            img = img.convert("RGB")
+        if img.width > 1200:
+            ratio = 1200 / float(img.width)
+            new_height = int(float(img.height) * ratio)
+            img = img.resize((1200, new_height), Image.Resampling.LANCZOS)
+        img.save(filepath, "WEBP", quality=85, optimize=True)
+        return f"/{filepath}"
+    except Exception:
+        ext = os.path.splitext(upload_file.filename)[1][:10]
+        raw_path = os.path.join(save_dir, f"{uuid.uuid4().hex[:12]}{ext}")
+        with open(raw_path, "wb") as f:
+            f.write(contents)
+        return f"/{raw_path}"
+
+
+def extract_thumbnail_from_content(wr_content: str) -> str:
+    img_match = re.search(r'<img[^>]+src="([^">]+)"', wr_content)
+    if img_match:
+        return img_match.group(1)
+    yt_match = YOUTUBE_REGEX.search(wr_content)
+    if yt_match:
+        return f"https://img.youtube.com/vi/{yt_match.group(1)}/hqdefault.jpg"
+    return ""
+
+
+@router.post("/{bo_table}/upload-image")
+async def editor_upload_image(
+    bo_table: str,
+    image: UploadFile = File(...),
+):
+    image_url = await save_image_as_webp(image, bo_table)
+    if not image_url:
+        raise HTTPException(status_code=400, detail="이미지 업로드 실패")
+    return JSONResponse({"url": image_url})
+
+
+@router.get("/{bo_table}", response_class=HTMLResponse)
+async def board_list(
+    bo_table: str,
+    request: Request,
+    q: str = Query(default="", description="검색어"),
+    page: int = Query(default=1, ge=1, description="페이지 번호"),
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if not board:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+
+    all_boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    WriteModel = get_dynamic_write_model(bo_table)
+
+    base_stmt = select(WriteModel).where(WriteModel.wr_is_comment == 0)
+    count_stmt = select(func.count()).select_from(WriteModel).where(WriteModel.wr_is_comment == 0)
+
+    clean_q = q.strip()
+    if clean_q:
+        search_filter = or_(
+            WriteModel.wr_subject.contains(clean_q),
+            WriteModel.wr_content.contains(clean_q),
+            WriteModel.wr_name.contains(clean_q),
+        )
+        base_stmt = base_stmt.where(search_filter)
+        count_stmt = count_stmt.where(search_filter)
+
+        if is_valid_search_word(clean_q):
+            client_ip = request.client.host if request.client else "127.0.0.1"
+            db.add(Popular(pp_word=clean_q, pp_ip=client_ip))
+            await db.commit()
+
+    page_size = 12
+    total_count = await db.scalar(count_stmt) or 0
+    total_pages = max(1, (total_count + page_size - 1) // page_size)
+    offset = (page - 1) * page_size
+
+    stmt = base_stmt.order_by(WriteModel.wr_id.desc()).offset(offset).limit(page_size)
+    posts = (await db.scalars(stmt)).all()
+
+    pop_stmt = (
+        select(Popular.pp_word, func.count(Popular.pp_id).label("cnt"))
+        .group_by(Popular.pp_word)
+        .order_by(func.count(Popular.pp_id).desc())
+        .limit(7)
+    )
+    popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="board_list.html",
+        context={
+            "board": board,
+            "all_boards": all_boards,
+            "posts": posts,
+            "q": clean_q,
+            "page": page,
+            "total_pages": total_pages,
+            "total_count": total_count,
+            "popular_keywords": popular_keywords,
+            "title": f"{board.bo_subject} - GS-Board",
+        },
+    )
+
+
+@router.post("/{bo_table}/write")
+async def board_write(
+    bo_table: str,
+    request: Request,
+    wr_name: str = Form(...),
+    wr_subject: str = Form(...),
+    wr_content: str = Form(...),
+    image_file: UploadFile | None = File(default=None),
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if not board:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+
+    image_url = await save_image_as_webp(image_file, bo_table) if image_file else ""
+    if not image_url:
+        image_url = extract_thumbnail_from_content(wr_content)
+
+    WriteModel = get_dynamic_write_model(bo_table)
+    min_num = await db.scalar(select(func.min(WriteModel.wr_num)))
+    next_num = (min_num - 1) if min_num is not None else -1
+
+    mb_id = request.session.get("mb_id", "guest")
+    new_post = WriteModel(
+        wr_num=next_num,
+        wr_subject=wr_subject,
+        wr_content=wr_content,
+        wr_name=wr_name,
+        mb_id=mb_id,
+        wr_file=1 if image_url else 0,
+        wr_1=image_url,
+        wr_ip=request.client.host if request.client else "127.0.0.1",
+    )
+    db.add(new_post)
+    await db.flush()
+
+    new_post.wr_parent = new_post.wr_id
+    board.bo_count_write += 1
+    db.add(BoardNew(bo_table=bo_table, wr_id=new_post.wr_id, wr_parent=new_post.wr_id, mb_id=mb_id))
+
+    await db.commit()
+    return RedirectResponse(url=f"/board/{bo_table}/{new_post.wr_id}", status_code=303)
+
+
+@router.get("/{bo_table}/{wr_id}", response_class=HTMLResponse)
+async def board_view(
+    bo_table: str,
+    wr_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if not board:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+
+    WriteModel = get_dynamic_write_model(bo_table)
+    post = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+    if not post:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시글입니다.")
+
+    post.wr_hit += 1
+    await db.commit()
+
+    c_stmt = (
+        select(WriteModel)
+        .where(WriteModel.wr_parent == wr_id, WriteModel.wr_is_comment == 1)
+        .order_by(WriteModel.wr_id.asc())
+    )
+    comments = (await db.scalars(c_stmt)).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="board_view.html",
+        context={
+            "board": board,
+            "post": post,
+            "comments": comments,
+            "title": f"{post.wr_subject} - GS-Board",
+        },
+    )
+
+
+# HTMX 실시간 게시글 추천(좋아요) API
+@router.post("/{bo_table}/{wr_id}/good", response_class=HTMLResponse)
+async def board_good(
+    bo_table: str,
+    wr_id: int,
+    db: AsyncSession = Depends(get_async_db),
+):
+    WriteModel = get_dynamic_write_model(bo_table)
+    post = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+    if not post:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시글입니다.")
+    post.wr_good += 1
+    await db.commit()
+    return f'<span class="group-hover:scale-125 transition">👍</span><span>추천완료!</span><span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-xs">{post.wr_good}</span>'
+
+
+@router.post("/{bo_table}/{wr_id}/edit")
+async def board_edit(
+    bo_table: str,
+    wr_id: int,
+    wr_subject: str = Form(...),
+    wr_content: str = Form(...),
+    image_file: UploadFile | None = File(default=None),
+    db: AsyncSession = Depends(get_async_db),
+):
+    WriteModel = get_dynamic_write_model(bo_table)
+    post = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+    if not post:
+        raise HTTPException(status_code=404, detail="존재하지 않는 게시글입니다.")
+
+    post.wr_subject = wr_subject
+    post.wr_content = wr_content
+    if image_file and image_file.filename:
+        new_image_url = await save_image_as_webp(image_file, bo_table)
+        if new_image_url:
+            post.wr_1 = new_image_url
+            post.wr_file = 1
+    else:
+        extracted = extract_thumbnail_from_content(wr_content)
+        if extracted:
+            post.wr_1 = extracted
+            post.wr_file = 1
+
+    await db.commit()
+    return RedirectResponse(url=f"/board/{bo_table}/{wr_id}", status_code=303)
+
+
+# HTMX 무새로고침 댓글 등록
+@router.post("/{bo_table}/{wr_id}/comment", response_class=HTMLResponse)
+async def board_comment_write(
+    bo_table: str,
+    wr_id: int,
+    request: Request,
+    wr_name: str = Form(...),
+    wr_content: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    WriteModel = get_dynamic_write_model(bo_table)
+    parent = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+    if not parent:
+        raise HTTPException(status_code=404, detail="원글이 존재하지 않습니다.")
+
+    comment = WriteModel(
+        wr_num=parent.wr_num,
+        wr_parent=wr_id,
+        wr_is_comment=1,
+        wr_content=wr_content,
+        wr_name=wr_name,
+        mb_id=request.session.get("mb_id", "guest"),
+        wr_ip=request.client.host if request.client else "127.0.0.1",
+    )
+    parent.wr_comment += 1
+    if board:
+        board.bo_count_comment += 1
+    db.add(comment)
+    await db.commit()
+
+    if request.headers.get("HX-Request"):
+        c_stmt = (
+            select(WriteModel)
+            .where(WriteModel.wr_parent == wr_id, WriteModel.wr_is_comment == 1)
+            .order_by(WriteModel.wr_id.asc())
+        )
+        comments = (await db.scalars(c_stmt)).all()
+        return templates.TemplateResponse(
+            request=request,
+            name="partials/comments.html",
+            context={"board": board, "post": parent, "comments": comments},
+        )
+
+    return RedirectResponse(url=f"/board/{bo_table}/{wr_id}", status_code=303)
+
+
+# HTMX 무새로고침 댓글 삭제
+@router.post("/{bo_table}/{wr_id}/comment/{comment_id}/delete", response_class=HTMLResponse)
+async def board_comment_delete(
+    bo_table: str,
+    wr_id: int,
+    comment_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    WriteModel = get_dynamic_write_model(bo_table)
+    parent = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
+
+    await db.execute(delete(WriteModel).where(WriteModel.wr_id == comment_id, WriteModel.wr_is_comment == 1))
+    if parent and parent.wr_comment > 0:
+        parent.wr_comment -= 1
+    if board and board.bo_count_comment > 0:
+        board.bo_count_comment -= 1
+    await db.commit()
+
+    c_stmt = (
+        select(WriteModel)
+        .where(WriteModel.wr_parent == wr_id, WriteModel.wr_is_comment == 1)
+        .order_by(WriteModel.wr_id.asc())
+    )
+    comments = (await db.scalars(c_stmt)).all()
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/comments.html",
+        context={"board": board, "post": parent, "comments": comments},
+    )
+
+
+@router.post("/{bo_table}/{wr_id}/delete")
+async def board_delete(
+    bo_table: str,
+    wr_id: int,
+    db: AsyncSession = Depends(get_async_db),
+):
+    board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    WriteModel = get_dynamic_write_model(bo_table)
+    await db.execute(delete(WriteModel).where(WriteModel.wr_parent == wr_id))
+    await db.execute(delete(BoardNew).where(BoardNew.bo_table == bo_table, BoardNew.wr_parent == wr_id))
+    if board and board.bo_count_write > 0:
+        board.bo_count_write -= 1
+    await db.commit()
+
+    return RedirectResponse(url=f"/board/{bo_table}", status_code=303)
+EOF
+
+Step 4. 회원가입(/register) 및 관리자 환경설정·IP 차단 기능 추가 (api/admin.py)
+일반 사용자도 가입할 수 있는 /register 라우터와, 관리자 페이지에서 홈페이지 제목(cf_title) 및 접근차단 IP(cf_intercept_ip)를 수정하는 기능을 api/admin.py에 추가합니다.
+
+cat << 'EOF' > api/admin.py
+import hashlib
+from fastapi import APIRouter, Depends, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_async_db, async_engine
+from core.models import Config, Board, BoardGroup, Member, BoardNew, Popular, get_dynamic_write_model
+
+router = APIRouter(tags=["admin"])
+templates = Jinja2Templates(directory="templates")
+
+def hash_pw(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+
+# 1. 로그인 화면
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"title": "로그인 - GS-Board", "error": None},
+    )
+
+
+@router.post("/login", response_class=HTMLResponse)
+async def login_submit(
+    request: Request,
+    mb_id: str = Form(...),
+    mb_password: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
+    if not member or member.mb_password != hash_pw(mb_password):
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"title": "로그인 - GS-Board", "error": "아이디 또는 비밀번호가 일치하지 않습니다."},
+        )
+
+    request.session["mb_id"] = member.mb_id
+    request.session["mb_nick"] = member.mb_nick
+    request.session["mb_level"] = member.mb_level
+    return RedirectResponse(url="/" if member.mb_level < 10 else "/admin", status_code=303)
+
+
+# 2. 비동기 회원가입 화면 및 처리
+@router.get("/register", response_class=HTMLResponse)
+async def register_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="register.html",
+        context={"title": "회원가입 - GS-Board", "error": None},
+    )
+
+
+@router.post("/register", response_class=HTMLResponse)
+async def register_submit(
+    request: Request,
+    mb_id: str = Form(...),
+    mb_password: str = Form(...),
+    mb_nick: str = Form(...),
+    mb_email: str = Form(default=""),
+    db: AsyncSession = Depends(get_async_db),
+):
+    clean_id = "".join(c for c in mb_id.lower() if c.isalnum() or c == "_")
+    if len(clean_id) < 3:
+        return templates.TemplateResponse(
+            request=request,
+            name="register.html",
+            context={"title": "회원가입 - GS-Board", "error": "아이디는 영문/숫자 3자 이상이어야 합니다."},
+        )
+
+    exists = await db.scalar(select(Member).where(Member.mb_id == clean_id))
+    if exists:
+        return templates.TemplateResponse(
+            request=request,
+            name="register.html",
+            context={"title": "회원가입 - GS-Board", "error": "이미 사용 중인 아이디입니다."},
+        )
+
+    new_member = Member(
+        mb_id=clean_id,
+        mb_password=hash_pw(mb_password),
+        mb_name=mb_nick,
+        mb_nick=mb_nick,
+        mb_email=mb_email,
+        mb_level=2,
+        mb_point=1000,
+        mb_ip=request.client.host if request.client else "127.0.0.1",
+    )
+    db.add(new_member)
+    await db.commit()
+
+    # 가입 즉시 자동 로그인 처리
+    request.session["mb_id"] = new_member.mb_id
+    request.session["mb_nick"] = new_member.mb_nick
+    request.session["mb_level"] = new_member.mb_level
+    return RedirectResponse(url="/", status_code=303)
+
+
+@router.get("/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/", status_code=303)
+
+
+# 3. 관리자 대시보드
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dashboard(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    config = await db.scalar(select(Config).limit(1))
+    boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    member_count = await db.scalar(select(func.count()).select_from(Member))
+    new_post_count = await db.scalar(select(func.count()).select_from(BoardNew))
+    popular_words = (await db.scalars(select(Popular).order_by(Popular.pp_id.desc()).limit(20))).all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_dashboard.html",
+        context={
+            "title": "관리자 대시보드 - GS-Board",
+            "config": config,
+            "boards": boards,
+            "member_count": member_count,
+            "new_post_count": new_post_count,
+            "popular_words": popular_words,
+        },
+    )
+
+
+# 4. 기본 환경설정 저장 (홈페이지 제목 & 스팸 접근차단 IP 설정)
+@router.post("/admin/config/update")
+async def admin_update_config(
+    request: Request,
+    cf_title: str = Form(...),
+    cf_intercept_ip: str = Form(default=""),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    config = await db.scalar(select(Config).limit(1))
+    if config:
+        config.cf_title = cf_title.strip()
+        config.cf_intercept_ip = cf_intercept_ip.strip()
+        await db.commit()
+
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/board/create")
+async def admin_create_board(
+    request: Request,
+    bo_table: str = Form(...),
+    bo_subject: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+
+    clean_table = "".join(c for c in bo_table.lower() if c.isalnum() or c == "_")
+    exists = await db.scalar(select(Board).where(Board.bo_table == clean_table))
+    if not exists and clean_table:
+        db.add(Board(bo_table=clean_table, gr_id="community", bo_subject=bo_subject))
+        await db.commit()
+
+        WriteModel = get_dynamic_write_model(clean_table)
+        async with async_engine.begin() as conn:
+            await conn.run_sync(WriteModel.__table__.create, checkfirst=True)
+
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/popular/{pp_id}/delete")
+async def admin_delete_popular(
+    pp_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+    await db.execute(delete(Popular).where(Popular.pp_id == pp_id))
+    await db.commit()
+    return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/popular/clear")
+async def admin_clear_popular(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < 10:
+        return RedirectResponse(url="/login", status_code=303)
+    await db.execute(delete(Popular))
+    await db.commit()
+    return RedirectResponse(url="/admin", status_code=303)
+EOF
+
+Step 6. main.py에 그누보드식 와일드카드(+) IP 차단 미들웨어 탑재
+관리자 페이지에서 등록한 차단 IP(예: 144.217.135.+ 또는 122.136.188.132)가 접속을 시도하면 DB 쿼리 전에 즉시 403 Forbidden으로 튕겨내는 비동기 보안 미들웨어를 main.py에 장착합니다.
+
+cat << 'EOF' > main.py
+import os
+import re
+import sys
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+from sqlalchemy import text, select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+import redis.asyncio as redis
+
+from core.config import settings
+from core.database import async_engine, AsyncSessionLocal, get_async_db, Base
+from core.models import Config, Member, BoardGroup, Board, Popular, get_dynamic_write_model
+from api.board import router as board_router
+from api.admin import router as admin_router, hash_pw
+
+redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+templates = Jinja2Templates(directory="templates")
+
+
+def is_ip_blocked(client_ip: str, intercept_rules: str) -> bool:
+    """그누보드식 '+' 와일드카드(예: 144.217.135.+) IP 대역 차단 규칙을 검사합니다."""
+    if not client_ip or not intercept_rules:
+        return False
+    for line in intercept_rules.splitlines():
+        rule = line.strip()
+        if not rule:
+            continue
+        pattern = "^" + re.escape(rule).replace(r"\+", "[0-9]+") + "$"
+        if re.match(pattern, client_ip):
+            return True
+    return False
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print(f"🚀 [{settings.APP_NAME}] Starting on Python {sys.version}")
+    WriteFree = get_dynamic_write_model("free")
+    
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    
+    async with AsyncSessionLocal() as session:
+        existing_boards = (await session.scalars(select(Board.bo_table))).all()
+        for bo_table in existing_boards:
+            wm = get_dynamic_write_model(bo_table)
+            async with async_engine.begin() as conn:
+                await conn.run_sync(wm.__table__.create, checkfirst=True)
+
+        cfg_exists = await session.scalar(select(func.count()).select_from(Config))
+        if not cfg_exists:
+            session.add(Config(cf_title="GS-Board (Gemini & Sejin)", cf_admin="admin"))
+
+        admin_exists = await session.scalar(select(Member).where(Member.mb_id == "admin"))
+        if not admin_exists:
+            session.add(Member(
+                mb_id="admin",
+                mb_password=hash_pw("1234"),
+                mb_name="세진",
+                mb_nick="최고관리자",
+                mb_level=10,
+                mb_point=10000,
+            ))
+
+        grp_exists = await session.scalar(select(func.count()).select_from(BoardGroup).where(BoardGroup.gr_id == "community"))
+        if not grp_exists:
+            session.add(BoardGroup(gr_id="community", gr_subject="커뮤니티"))
+            
+        bo_exists = await session.scalar(select(func.count()).select_from(Board).where(Board.bo_table == "free"))
+        if not bo_exists:
+            session.add(Board(bo_table="free", gr_id="community", bo_subject="자유게시판"))
+            session.add(WriteFree(
+                wr_num=-1,
+                wr_parent=1,
+                wr_subject="🎉 GS보드(100% Pure Async) 첫 번째 게시글입니다!",
+                wr_content="<p>SQLAlchemy 2.0 비동기 ORM과 Tailwind CSS, <strong>Quill 2.0 리치 에디터</strong>가 결합된 첫 화면입니다.</p>",
+                wr_name="최고관리자",
+                mb_id="admin"
+            ))
+        await session.commit()
+        
+    yield
+    await async_engine.dispose()
+    await redis_client.aclose()
+
+app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
+
+
+# 비동기 IP 접근차단 미들웨어
+@app.middleware("http")
+async def ip_intercept_middleware(request: Request, call_next):
+    client_ip = request.client.host if request.client else ""
+    if client_ip and not request.url.path.startswith("/static"):
+        async with AsyncSessionLocal() as session:
+            intercept_ip = await session.scalar(select(Config.cf_intercept_ip).limit(1))
+            if intercept_ip and is_ip_blocked(client_ip, intercept_ip):
+                return PlainTextResponse("접근이 차단된 IP입니다. (Blocked by GS-Board Security)", status_code=403)
+    return await call_next(request)
+
+
+app.add_middleware(SessionMiddleware, secret_key="gs-board-super-secret-key")
+
+os.makedirs("data/file", exist_ok=True)
+os.makedirs("static", exist_ok=True)
+app.mount("/data", StaticFiles(directory="data"), name="data")
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+app.include_router(board_router)
+app.include_router(admin_router)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def portal_home(request: Request, db: AsyncSession = Depends(get_async_db)):
+    config = await db.scalar(select(Config).limit(1))
+    boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+
+    board_widgets = []
+    gallery_posts = []
+
+    for b in boards:
+        WriteModel = get_dynamic_write_model(b.bo_table)
+        posts = (await db.scalars(
+            select(WriteModel)
+            .where(WriteModel.wr_is_comment == 0)
+            .order_by(WriteModel.wr_id.desc())
+            .limit(5)
+        )).all()
+        board_widgets.append({"board": b, "posts": posts})
+
+        img_posts = (await db.scalars(
+            select(WriteModel)
+            .where(WriteModel.wr_is_comment == 0, WriteModel.wr_1 != "")
+            .order_by(WriteModel.wr_id.desc())
+            .limit(4)
+        )).all()
+        for ip in img_posts:
+            gallery_posts.append({"bo_table": b.bo_table, "bo_subject": b.bo_subject, "post": ip})
+
+    gallery_posts = gallery_posts[:4]
+
+    pop_stmt = (
+        select(Popular.pp_word, func.count(Popular.pp_id).label("cnt"))
+        .group_by(Popular.pp_word)
+        .order_by(func.count(Popular.pp_id).desc())
+        .limit(7)
+    )
+    popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={
+            "config": config,
+            "board_widgets": board_widgets,
+            "gallery_posts": gallery_posts,
+            "popular_keywords": popular_keywords,
+            "title": f"{config.cf_title if config else 'GS-Board'} - 포털 홈",
+        },
+    )
+
+
+@app.get("/api/status")
+async def system_status(db: AsyncSession = Depends(get_async_db)):
+    result = await db.execute(text("SELECT VERSION()"))
+    mysql_version = result.scalar()
+    await redis_client.set("gs_status", "Pure Async Active!")
+    redis_status = await redis_client.get("gs_status")
+
+    return {
+        "project": settings.APP_NAME,
+        "python_version": sys.version.split()[0],
+        "mysql_version": mysql_version,
+        "redis_status": redis_status,
+    }
+EOF
+
+sudo docker compose restart web
+

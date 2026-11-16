@@ -1,0 +1,374 @@
+2-1. core/models.py 생성 (SQLAlchemy 2.0 + 동적 게시판 팩토리 탑재)
+가장 핵심이 되는 환경설정(Config), 회원(Member), 게시판 그룹(BoardGroup), 게시판 설정(Board), 
+동적 게시글(WriteBaseModel), 최신글(BoardNew), 인기검색어(Popular) 모델을 최신 문법으로 구현한 코드입니다.
+
+특히 그누보드 특유의 게시판 생성 시마다 테이블(g6_write_free, g6_write_notice 등)이 동적으로 늘어나는 구조를 
+비동기 환경에서 메모리 누수 없이 처리하도록 get_dynamic_write_model() 캐싱 팩토리 함수를 내장했습니다.
+
+cat << 'EOF' > core/models.py
+from datetime import datetime, date
+from typing import Optional, Dict, Type
+from sqlalchemy import String, Integer, Text, DateTime, Date, Float, Index, func
+from sqlalchemy.orm import Mapped, mapped_column
+from core.database import Base
+from core.config import settings
+
+PREFIX = settings.DB_TABLE_PREFIX
+
+
+# 1. 기본 환경설정 테이블 (g6_config)
+class Config(Base):
+    __tablename__ = f"{PREFIX}config"
+
+    cf_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cf_title: Mapped[str] = mapped_column(String(255), default="GS-Board")
+    cf_theme: Mapped[str] = mapped_column(String(100), default="gs-modern")
+    cf_admin: Mapped[str] = mapped_column(String(100), default="admin")
+    cf_admin_email: Mapped[str] = mapped_column(String(100), default="")
+    cf_admin_email_name: Mapped[str] = mapped_column(String(100), default="GS-Board")
+    cf_use_point: Mapped[int] = mapped_column(Integer, default=1)
+    cf_login_point: Mapped[int] = mapped_column(Integer, default=100)
+    cf_cut_name: Mapped[int] = mapped_column(Integer, default=15)
+    cf_nick_modify: Mapped[int] = mapped_column(Integer, default=60)
+    cf_open_modify: Mapped[int] = mapped_column(Integer, default=0)
+    cf_new_del: Mapped[int] = mapped_column(Integer, default=30)
+    cf_memo_del: Mapped[int] = mapped_column(Integer, default=180)
+    cf_visit_del: Mapped[int] = mapped_column(Integer, default=180)
+    cf_popular_del: Mapped[int] = mapped_column(Integer, default=180)
+    cf_optimize_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    cf_write_pages: Mapped[int] = mapped_column(Integer, default=10)
+    cf_mobile_pages: Mapped[int] = mapped_column(Integer, default=5)
+    cf_possible_ip: Mapped[str] = mapped_column(Text, default="")
+    cf_intercept_ip: Mapped[str] = mapped_column(Text, default="")
+    cf_analytics: Mapped[str] = mapped_column(Text, default="")
+    cf_add_meta: Mapped[str] = mapped_column(Text, default="")
+
+
+# 2. 회원 테이블 (g6_member)
+class Member(Base):
+    __tablename__ = f"{PREFIX}member"
+
+    mb_no: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mb_id: Mapped[str] = mapped_column(String(20), unique=True, index=True, default="")
+    mb_password: Mapped[str] = mapped_column(String(255), default="")
+    mb_name: Mapped[str] = mapped_column(String(255), default="")
+    mb_nick: Mapped[str] = mapped_column(String(255), index=True, default="")
+    mb_nick_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    mb_email: Mapped[str] = mapped_column(String(255), index=True, default="")
+    mb_homepage: Mapped[str] = mapped_column(String(255), default="")
+    mb_level: Mapped[int] = mapped_column(Integer, default=2)
+    mb_sex: Mapped[str] = mapped_column(String(1), default="")
+    mb_birth: Mapped[str] = mapped_column(String(255), default="")
+    mb_tel: Mapped[str] = mapped_column(String(255), default="")
+    mb_hp: Mapped[str] = mapped_column(String(255), default="")
+    mb_certify: Mapped[str] = mapped_column(String(20), default="")
+    mb_adult: Mapped[int] = mapped_column(Integer, default=0)
+    mb_dupinfo: Mapped[str] = mapped_column(String(255), default="")
+    mb_zip1: Mapped[str] = mapped_column(String(3), default="")
+    mb_zip2: Mapped[str] = mapped_column(String(3), default="")
+    mb_addr1: Mapped[str] = mapped_column(String(255), default="")
+    mb_addr2: Mapped[str] = mapped_column(String(255), default="")
+    mb_addr3: Mapped[str] = mapped_column(String(255), default="")
+    mb_addr_jibeon: Mapped[str] = mapped_column(String(255), default="")
+    mb_signature: Mapped[str] = mapped_column(Text, default="")
+    mb_recommend: Mapped[str] = mapped_column(String(255), default="")
+    mb_point: Mapped[int] = mapped_column(Integer, default=0)
+    mb_today_login: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    mb_login_ip: Mapped[str] = mapped_column(String(255), default="")
+    mb_datetime: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    mb_ip: Mapped[str] = mapped_column(String(255), default="")
+    mb_leave_date: Mapped[str] = mapped_column(String(8), default="")
+    mb_intercept_date: Mapped[str] = mapped_column(String(8), default="")
+    mb_email_certify: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    mb_email_certify2: Mapped[str] = mapped_column(String(255), default="")
+    mb_memo: Mapped[str] = mapped_column(Text, default="")
+    mb_lost_certify: Mapped[str] = mapped_column(String(255), default="")
+    mb_mailling: Mapped[int] = mapped_column(Integer, default=0)
+    mb_sms: Mapped[int] = mapped_column(Integer, default=0)
+    mb_open: Mapped[int] = mapped_column(Integer, default=0)
+    mb_open_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    mb_profile: Mapped[str] = mapped_column(Text, default="")
+    mb_memo_call: Mapped[str] = mapped_column(String(255), default="")
+    mb_memo_cnt: Mapped[int] = mapped_column(Integer, default=0)
+    mb_scrap_cnt: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# 3. 게시판 그룹 테이블 (g6_group)
+class BoardGroup(Base):
+    __tablename__ = f"{PREFIX}group"
+
+    gr_id: Mapped[str] = mapped_column(String(10), primary_key=True)
+    gr_subject: Mapped[str] = mapped_column(String(255), default="")
+    gr_device: Mapped[str] = mapped_column(String(10), default="both")
+    gr_admin: Mapped[str] = mapped_column(String(255), default="")
+    gr_use_access: Mapped[int] = mapped_column(Integer, default=0)
+    gr_order: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# 4. 게시판 메타 설정 테이블 (g6_board)
+class Board(Base):
+    __tablename__ = f"{PREFIX}board"
+
+    bo_table: Mapped[str] = mapped_column(String(20), primary_key=True)
+    gr_id: Mapped[str] = mapped_column(String(255), index=True, default="")
+    bo_subject: Mapped[str] = mapped_column(String(255), default="")
+    bo_mobile_subject: Mapped[str] = mapped_column(String(255), default="")
+    bo_device: Mapped[str] = mapped_column(String(10), default="both")
+    bo_admin: Mapped[str] = mapped_column(String(255), default="")
+    bo_list_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_read_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_write_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_reply_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_comment_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_upload_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_download_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_html_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_link_level: Mapped[int] = mapped_column(Integer, default=1)
+    bo_count_delete: Mapped[int] = mapped_column(Integer, default=1)
+    bo_count_modify: Mapped[int] = mapped_column(Integer, default=1)
+    bo_read_point: Mapped[int] = mapped_column(Integer, default=0)
+    bo_write_point: Mapped[int] = mapped_column(Integer, default=0)
+    bo_comment_point: Mapped[int] = mapped_column(Integer, default=0)
+    bo_download_point: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_category: Mapped[int] = mapped_column(Integer, default=0)
+    bo_category_list: Mapped[str] = mapped_column(Text, default="")
+    bo_use_sideview: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_file_content: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_secret: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_dhtml_editor: Mapped[int] = mapped_column(Integer, default=1)
+    bo_select_editor: Mapped[str] = mapped_column(String(50), default="")
+    bo_use_rss_view: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_good: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_nogood: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_name: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_signature: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_ip_view: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_list_view: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_list_file: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_list_content: Mapped[int] = mapped_column(Integer, default=0)
+    bo_table_width: Mapped[int] = mapped_column(Integer, default=100)
+    bo_subject_len: Mapped[int] = mapped_column(Integer, default=60)
+    bo_mobile_subject_len: Mapped[int] = mapped_column(Integer, default=30)
+    bo_page_rows: Mapped[int] = mapped_column(Integer, default=15)
+    bo_mobile_page_rows: Mapped[int] = mapped_column(Integer, default=15)
+    bo_new: Mapped[int] = mapped_column(Integer, default=24)
+    bo_hot: Mapped[int] = mapped_column(Integer, default=100)
+    bo_image_width: Mapped[int] = mapped_column(Integer, default=835)
+    bo_skin: Mapped[str] = mapped_column(String(255), default="basic")
+    bo_mobile_skin: Mapped[str] = mapped_column(String(255), default="basic")
+    bo_include_head: Mapped[str] = mapped_column(String(255), default="")
+    bo_include_tail: Mapped[str] = mapped_column(String(255), default="")
+    bo_content_head: Mapped[str] = mapped_column(Text, default="")
+    bo_mobile_content_head: Mapped[str] = mapped_column(Text, default="")
+    bo_content_tail: Mapped[str] = mapped_column(Text, default="")
+    bo_mobile_content_tail: Mapped[str] = mapped_column(Text, default="")
+    bo_insert_content: Mapped[str] = mapped_column(Text, default="")
+    bo_gallery_cols: Mapped[int] = mapped_column(Integer, default=4)
+    bo_gallery_width: Mapped[int] = mapped_column(Integer, default=202)
+    bo_gallery_height: Mapped[int] = mapped_column(Integer, default=150)
+    bo_mobile_gallery_width: Mapped[int] = mapped_column(Integer, default=125)
+    bo_mobile_gallery_height: Mapped[int] = mapped_column(Integer, default=100)
+    bo_upload_size: Mapped[int] = mapped_column(Integer, default=1048576)
+    bo_reply_order: Mapped[int] = mapped_column(Integer, default=1)
+    bo_use_search: Mapped[int] = mapped_column(Integer, default=1)
+    bo_order: Mapped[int] = mapped_column(Integer, default=0)
+    bo_count_write: Mapped[int] = mapped_column(Integer, default=0)
+    bo_count_comment: Mapped[int] = mapped_column(Integer, default=0)
+    bo_write_min: Mapped[int] = mapped_column(Integer, default=0)
+    bo_write_max: Mapped[int] = mapped_column(Integer, default=0)
+    bo_comment_min: Mapped[int] = mapped_column(Integer, default=0)
+    bo_comment_max: Mapped[int] = mapped_column(Integer, default=0)
+    bo_notice: Mapped[str] = mapped_column(Text, default="")
+    bo_upload_count: Mapped[int] = mapped_column(Integer, default=2)
+    bo_use_email: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_cert: Mapped[str] = mapped_column(String(10), default="")
+    bo_use_sns: Mapped[int] = mapped_column(Integer, default=0)
+    bo_use_captcha: Mapped[int] = mapped_column(Integer, default=0)
+    bo_sort_field: Mapped[str] = mapped_column(String(255), default="")
+
+
+# 5. 동적 게시글 추상 베이스 모델 (g6_write_{bo_table} 공통 규격)
+class WriteBaseModel(Base):
+    __abstract__ = True
+
+    wr_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    wr_num: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    wr_reply: Mapped[str] = mapped_column(String(10), default="")
+    wr_parent: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    wr_is_comment: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    wr_comment: Mapped[int] = mapped_column(Integer, default=0)
+    wr_comment_reply: Mapped[str] = mapped_column(String(5), default="")
+    ca_name: Mapped[str] = mapped_column(String(255), default="")
+    wr_option: Mapped[str] = mapped_column(String(40), default="")
+    wr_subject: Mapped[str] = mapped_column(String(255), default="")
+    wr_content: Mapped[str] = mapped_column(Text, default="")
+    wr_seo_title: Mapped[str] = mapped_column(String(255), index=True, default="")
+    wr_link1: Mapped[str] = mapped_column(Text, default="")
+    wr_link2: Mapped[str] = mapped_column(Text, default="")
+    wr_link1_hit: Mapped[int] = mapped_column(Integer, default=0)
+    wr_link2_hit: Mapped[int] = mapped_column(Integer, default=0)
+    wr_hit: Mapped[int] = mapped_column(Integer, default=0)
+    wr_good: Mapped[int] = mapped_column(Integer, default=0)
+    wr_nogood: Mapped[int] = mapped_column(Integer, default=0)
+    mb_id: Mapped[str] = mapped_column(String(20), index=True, default="")
+    wr_password: Mapped[str] = mapped_column(String(255), default="")
+    wr_name: Mapped[str] = mapped_column(String(255), default="")
+    wr_email: Mapped[str] = mapped_column(String(255), default="")
+    wr_homepage: Mapped[str] = mapped_column(String(255), default="")
+    wr_datetime: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    wr_file: Mapped[int] = mapped_column(Integer, default=0)
+    wr_last: Mapped[str] = mapped_column(String(19), default="")
+    wr_ip: Mapped[str] = mapped_column(String(255), default="")
+    wr_facebook_user: Mapped[str] = mapped_column(String(255), default="")
+    wr_twitter_user: Mapped[str] = mapped_column(String(255), default="")
+    wr_1: Mapped[str] = mapped_column(String(255), default="")
+    wr_2: Mapped[str] = mapped_column(String(255), default="")
+    wr_3: Mapped[str] = mapped_column(String(255), default="")
+    wr_4: Mapped[str] = mapped_column(String(255), default="")
+    wr_5: Mapped[str] = mapped_column(String(255), default="")
+    wr_6: Mapped[str] = mapped_column(String(255), default="")
+    wr_7: Mapped[str] = mapped_column(String(255), default="")
+    wr_8: Mapped[str] = mapped_column(String(255), default="")
+    wr_9: Mapped[str] = mapped_column(String(255), default="")
+    wr_10: Mapped[str] = mapped_column(String(255), default="")
+
+
+# 동적 게시판 모델 캐시 딕셔너리 (메모리 중복 생성 방지)
+_DYNAMIC_WRITE_MODELS: Dict[str, Type[WriteBaseModel]] = {}
+
+def get_dynamic_write_model(bo_table: str) -> Type[WriteBaseModel]:
+    """
+    bo_table 이름(예: 'free', 'notice')을 받아 g6_write_free 등
+    동적 ORM 클래스를 즉시 반환하거나 새로 생성합니다.
+    """
+    table_name = f"{PREFIX}write_{bo_table}"
+    if table_name in _DYNAMIC_WRITE_MODELS:
+        return _DYNAMIC_WRITE_MODELS[table_name]
+
+    model_class = type(
+        f"Write_{bo_table.capitalize()}",
+        (WriteBaseModel,),
+        {
+            "__tablename__": table_name,
+            "__table_args__": {
+                "extend_existing": True,
+                "mysql_charset": "utf8mb4",
+                "mysql_collate": "utf8mb4_unicode_ci",
+            },
+        },
+    )
+    _DYNAMIC_WRITE_MODELS[table_name] = model_class
+    return model_class
+
+
+# 6. 최신글 모아보기 테이블 (g6_board_new)
+class BoardNew(Base):
+    __tablename__ = f"{PREFIX}board_new"
+
+    bn_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    bo_table: Mapped[str] = mapped_column(String(20), index=True, default="")
+    wr_id: Mapped[int] = mapped_column(Integer, default=0)
+    wr_parent: Mapped[int] = mapped_column(Integer, default=0)
+    bn_datetime: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    mb_id: Mapped[str] = mapped_column(String(20), index=True, default="")
+
+
+# 7. 인기검색어 테이블 (g6_popular)
+class Popular(Base):
+    __tablename__ = f"{PREFIX}popular"
+
+    pp_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pp_word: Mapped[str] = mapped_column(String(50), index=True, default="")
+    pp_date: Mapped[date] = mapped_column(Date, index=True, default=func.current_date())
+    pp_ip: Mapped[str] = mapped_column(String(50), default="")
+EOF
+
+2-2 main.py 업데이트 (서버 시작 시 비동기 테이블 자동 생성 및 초기 데이터 세팅)
+
+설계한 core/models.py가 실제로 MySQL 8.0에 비동기로 테이블들을 생성(Base.metadata.create_all)하고, 
+기본 게시판(free 자유게시판)까지 자동으로 세팅하는지 확인하기 위해 main.py의 lifespan을 업그레이드합니다.
+cat << 'EOF' > main.py
+import sys
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends
+from sqlalchemy import text, select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+import redis.asyncio as redis
+
+from core.config import settings
+from core.database import async_engine, AsyncSessionLocal, get_async_db, Base
+from core.models import Config, Member, BoardGroup, Board, get_dynamic_write_model
+
+redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print(f"🚀 [{settings.APP_NAME}] Starting on Python {sys.version}")
+    
+    # 1. 기본 동적 게시판('free') 모델을 메타데이터에 등록
+    WriteFree = get_dynamic_write_model("free")
+    
+    # 2. 순수 비동기로 DB 테이블 자동 생성 (없을 경우에만 생성됨)
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    
+    # 3. 초기 환경설정 및 기본 자유게시판('free') 시드 데이터 자동 주입
+    async with AsyncSessionLocal() as session:
+        cfg_exists = await session.scalar(select(func.count()).select_from(Config))
+        if not cfg_exists:
+            session.add(Config(cf_title="GS-Board (Gemini & Sejin)", cf_admin="admin"))
+        
+        grp_exists = await session.scalar(select(func.count()).select_from(BoardGroup).where(BoardGroup.gr_id == "community"))
+        if not grp_exists:
+            session.add(BoardGroup(gr_id="community", gr_subject="커뮤니티"))
+            
+        bo_exists = await session.scalar(select(func.count()).select_from(Board).where(Board.bo_table == "free"))
+        if not bo_exists:
+            session.add(Board(bo_table="free", gr_id="community", bo_subject="자유게시판"))
+            # 첫 환영 게시글 자동 작성
+            session.add(WriteFree(
+                wr_num=-1,
+                wr_subject="🎉 GS보드(100% Pure Async) 첫 번째 게시글입니다!",
+                wr_content="SQLAlchemy 2.0 비동기 ORM과 동적 테이블 팩토리가 완벽히 작동합니다.",
+                wr_name="최고관리자",
+                mb_id="admin"
+            ))
+        await session.commit()
+        
+    yield
+    await async_engine.dispose()
+    await redis_client.aclose()
+    print(f"🛑 [{settings.APP_NAME}] Shutdown complete.")
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+@app.get("/")
+async def system_status(db: AsyncSession = Depends(get_async_db)):
+    # 1. MySQL 버전 확인
+    result = await db.execute(text("SELECT VERSION()"))
+    mysql_version = result.scalar()
+
+    # 2. Redis 상태 확인
+    await redis_client.set("gs_status", "Pure Async Active!")
+    redis_status = await redis_client.get("gs_status")
+
+    # 3. 비동기 ORM으로 생성된 게시판 및 첫 게시글 조회 테스트
+    WriteFree = get_dynamic_write_model("free")
+    boards = (await db.scalars(select(Board.bo_subject))).all()
+    first_post = await db.scalar(select(WriteFree.wr_subject).limit(1))
+
+    return {
+        "project": settings.APP_NAME,
+        "python_version": sys.version.split()[0],
+        "architecture": "100% Pure Async (FastAPI + SQLAlchemy 2.0 + asyncmy + Redis)",
+        "mysql_version": mysql_version,
+        "redis_status": redis_status,
+        "active_boards": boards,
+        "sample_post_title": first_post,
+    }
+EOF
+

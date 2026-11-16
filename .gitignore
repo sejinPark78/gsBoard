@@ -1,0 +1,23 @@
+# 환경 변수 및 설정 파일 (비밀번호 보호)
+.env
+
+# 파이썬 캐시 및 가상환경
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+env/
+.venv/
+
+# 도커 관련 볼륨 데이터 (DB 데이터가 깃에 올라가는 것 방지)
+db_data/
+data/file/
+data/editor/
+
+# 운영체제 생성 파일
+.DS_Store
+Thumbs.db
+
+# github - token : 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
+
+*.sql

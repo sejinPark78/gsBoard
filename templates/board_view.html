@@ -16,25 +16,49 @@
             </div>
         </div>
 
-        <!-- 1. 기존 그누보드6 다중 첨부 이미지(주보/갤러리 등) 전체 출력 -->
+        <!-- 1. 첨부파일 다운로드 리스트 박스 (.hwp, .pdf, .mp4, 이미지 원본 다운로드 모두 지원) -->
         {% if bfiles %}
-        <div class="space-y-4 mb-6">
+        <div class="mb-6 rounded-2xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80 p-4 space-y-2">
+            <div class="text-xs font-bold text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
+                <span>📎 첨부된 파일 목록 ({{ bfiles|length }}개)</span>
+            </div>
             {% for bf in bfiles %}
-            {% set file_path = '/data/file/' ~ board.bo_table ~ '/' ~ bf.bf_file %}
-            {% if bf.bf_file.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp')) %}
-            <div>
-                <img src="{{ file_path }}" alt="{{ bf.bf_source }}" class="rounded-2xl max-w-full h-auto border border-slate-200 dark:border-slate-700 shadow-sm">
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span>{% if bf.is_image %}🖼️{% elif bf.is_video %}🎬{% else %}📄{% endif %}</span>
+                    <span class="font-semibold text-slate-800 dark:text-slate-200 truncate">{{ bf.bf_source or bf.bf_file }}</span>
+                    {% if bf.bf_filesize %}
+                    <span class="text-slate-400 shrink-0">({{ (bf.bf_filesize / 1024)|round(1) }} KB)</span>
+                    {% endif %}
+                    <span class="text-[11px] text-slate-400 shrink-0">· 다운로드 {{ bf.bf_download }}회</span>
+                </div>
+                <a href="/board/{{ board.bo_table }}/download/{{ post.wr_id }}/{{ bf.bf_no }}"
+                   class="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-bold hover:bg-indigo-600 hover:text-white transition shrink-0">
+                    ⬇️ 원본 다운로드
+                </a>
             </div>
-            {% else %}
-            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
-                <span>📎 첨부파일: <strong>{{ bf.bf_source }}</strong></span>
-                <a href="{{ file_path }}" download="{{ bf.bf_source }}" class="text-indigo-600 font-semibold hover:underline">다운로드</a>
-            </div>
-            {% endif %}
             {% endfor %}
         </div>
-        {% elif post.wr_1 and post.wr_1 not in (post.wr_content or '') and 'youtube.com' not in post.wr_1 %}
-        <!-- 2. GS보드 단일 WebP 대표 이미지 출력 -->
+
+        <!-- 2. 첨부 이미지 및 동영상(.mp4) 본문 자동 렌더링 -->
+        <div class="space-y-4 mb-6">
+            {% for bf in bfiles %}
+                {% if bf.is_image %}
+                <div class="text-center">
+                    <img src="{{ bf.static_url }}" alt="{{ bf.bf_source }}" class="rounded-2xl max-w-full h-auto mx-auto border border-slate-200 dark:border-slate-700 shadow-sm">
+                </div>
+                {% elif bf.is_video %}
+                <div class="rounded-2xl overflow-hidden bg-black shadow-md">
+                    <video controls class="w-full max-h-[540px]" preload="metadata">
+                        <source src="{{ bf.static_url }}" type="video/mp4">
+                        브라우저가 비디오 태그를 지원하지 않습니다.
+                    </video>
+                </div>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% elif post.wr_1 and (post.wr_1 | is_image) and post.wr_1 not in (post.wr_content or '') and 'youtube.com' not in post.wr_1 %}
+        <!-- 3. GS보드 단일 WebP 대표 이미지 출력 -->
         <div class="mb-6">
             <img src="{{ post.wr_1 }}" alt="첨부 이미지" class="rounded-2xl max-h-[520px] w-auto border border-slate-200 dark:border-slate-700 shadow-sm">
             <span class="inline-block mt-2 text-xs text-emerald-600 dark:text-emerald-400 font-medium">✨ GS-Board WebP 자동 최적화 이미지</span>
@@ -58,7 +82,7 @@
         <div class="pt-5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
             <a href="/board/{{ board.bo_table }}" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-sm font-medium hover:bg-slate-200 transition">← 목록으로</a>
             
-            {% if request.session.get('mb_level', 0) >= 10 or (request.session.get('mb_id') and request.session.get('mb_id') == post.mb_id) %}
+            {% if request.session.get('mb_level', 0) >= 7 or (request.session.get('mb_id') and request.session.get('mb_id') == post.mb_id) %}
             <div class="flex items-center gap-2">
                 <button @click="openEditModal = true" class="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 text-sm font-medium hover:bg-indigo-100 transition cursor-pointer">✏️ 수정</button>
                 <form action="/board/{{ board.bo_table }}/{{ post.wr_id }}/delete" method="post" onsubmit="return confirm('이 게시글을 삭제하시겠습니까?');">
@@ -74,15 +98,19 @@
         {% include "partials/comments.html" %}
     </section>
 
-    {% if request.session.get('mb_level', 0) >= 10 or (request.session.get('mb_id') and request.session.get('mb_id') == post.mb_id) %}
-    <!-- 게시글 수정 모달 -->
-    <div x-show="openEditModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
-        <div @click.away="openEditModal = false" class="bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-2xl overflow-hidden my-8">
-            <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+    {% if request.session.get('mb_level', 0) >= 7 or (request.session.get('mb_id') and request.session.get('mb_id') == post.mb_id) %}
+    <!-- 게시글 수정 모달 (내부 스크롤 및 상하단 고정 적용) -->
+    <style>
+        #quillEditEditor .ql-editor { max-height: 360px; min-height: 180px; overflow-y: auto; }
+        #quillEditEditor .ql-editor img { max-height: 320px; width: auto; margin: 8px auto; border-radius: 8px; }
+    </style>
+    <div x-show="openEditModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+        <div @click.away="openEditModal = false" class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between shrink-0 bg-white dark:bg-slate-800">
                 <h3 class="font-bold text-lg">✏️ 게시글 수정 (#{{ post.wr_id }})</h3>
-                <button @click="openEditModal = false" class="text-slate-400 hover:text-slate-600">✕</button>
+                <button type="button" @click="openEditModal = false" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer">✕</button>
             </div>
-            <form id="editForm" action="/board/{{ board.bo_table }}/{{ post.wr_id }}/edit" method="post" enctype="multipart/form-data" class="p-6 space-y-4">
+            <form id="editForm" action="/board/{{ board.bo_table }}/{{ post.wr_id }}/edit" method="post" enctype="multipart/form-data" class="p-6 space-y-4 overflow-y-auto flex-1">
                 <div>
                     <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">제목</label>
                     <input type="text" name="wr_subject" value="{{ post.wr_subject }}" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
@@ -92,9 +120,15 @@
                     <div id="quillEditEditor">{{ post.wr_content | safe }}</div>
                     <input type="hidden" name="wr_content" id="wr_edit_content_input">
                 </div>
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">🖼️ 대표 썸네일 이미지 교체 (선택사항)</label>
-                    <input type="file" name="image_file" accept="image/*" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-600">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">🖼️ 대표 썸네일 교체 (선택)</label>
+                        <input type="file" name="image_file" accept="image/*" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">📎 추가 첨부파일 (.hwp, .pdf, 이미지 등)</label>
+                        <input type="file" name="attach_files" multiple class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700">
+                    </div>
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="button" @click="openEditModal = false" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">취소</button>

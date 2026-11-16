@@ -14,7 +14,7 @@
                 </div>
                 <p class="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line break-words">{{ c.wr_content }}</p>
             </div>
-            {% if request.session.get('mb_level', 0) >= 10 or (request.session.get('mb_id') and request.session.get('mb_id') == c.mb_id) %}
+            {% if request.session.get('mb_level', 0) >= 7 or (request.session.get('mb_id') and request.session.get('mb_id') == c.mb_id) %}
             <button hx-post="/board/{{ board.bo_table }}/{{ post.wr_id }}/comment/{{ c.wr_id }}/delete"
                     hx-target="#comment-section"
                     hx-swap="outerHTML"

@@ -2,9 +2,10 @@ import io
 import os
 import re
 import uuid
+from urllib.parse import quote
 from PIL import Image
 from fastapi import APIRouter, Depends, Request, Form, File, UploadFile, HTTPException, Query
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, func, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,13 +16,29 @@ from core.models import Board, BoardNew, BoardFile, Popular, get_dynamic_write_m
 router = APIRouter(prefix="/board", tags=["board"])
 templates = Jinja2Templates(directory="templates")
 
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
+VIDEO_EXTS = (".mp4", ".webm", ".ogg", ".mov")
+
 YOUTUBE_REGEX = re.compile(
     r'(?:https?://)?(?:www\.|m\.)?(?:youtube\.com/(?:watch\?v=|embed/|shorts/|live/)|youtu\.be/)([a-zA-Z0-9_-]{11})'
 )
 
 
+def is_image_path(path: str) -> bool:
+    if not path:
+        return False
+    if "img.youtube.com" in path:
+        return True
+    return path.lower().endswith(IMAGE_EXTS)
+
+
+def get_user_level(request: Request) -> int:
+    lvl = request.session.get("mb_level", 1)
+    return min(7, max(1, int(lvl))) if lvl else 1
+
+
 def has_permission(request: Request, target_mb_id: str) -> bool:
-    if request.session.get("mb_level", 0) >= 10:
+    if request.session.get("mb_level", 0) >= 7:
         return True
     current_mb_id = request.session.get("mb_id")
     if current_mb_id and target_mb_id and current_mb_id == target_mb_id:
@@ -76,8 +93,9 @@ def render_media_content(html: str) -> str:
 
 def extract_thumbnail_from_post(post) -> str:
     """GS보드(wr_1) 및 기존 그누보드6 게시글(본문 img, wr_link1 유튜브, 본문 유튜브)에서 썸네일을 자동 추출합니다."""
-    if getattr(post, "wr_1", "") and (post.wr_1.startswith("/") or post.wr_1.startswith("http")):
-        return post.wr_1
+    wr_1 = getattr(post, "wr_1", "") or ""
+    if wr_1 and (wr_1.startswith("/") or wr_1.startswith("http")) and is_image_path(wr_1):
+        return wr_1
     content = getattr(post, "wr_content", "") or ""
     img_match = re.search(r'<img[^>]+src=["\']([^"\'>]+)["\']', content)
     if img_match:
@@ -93,6 +111,7 @@ def extract_thumbnail_from_post(post) -> str:
 templates.env.filters["strip_html"] = strip_html
 templates.env.filters["render_media"] = render_media_content
 templates.env.filters["thumb"] = extract_thumbnail_from_post
+templates.env.filters["is_image"] = is_image_path
 
 
 async def save_image_as_webp(upload_file: UploadFile, bo_table: str) -> str:
@@ -125,6 +144,60 @@ async def save_image_as_webp(upload_file: UploadFile, bo_table: str) -> str:
         return f"/{raw_path}"
 
 
+async def save_board_attachment(upload_file: UploadFile, bo_table: str, wr_id: int, bf_no: int, db: AsyncSession) -> str:
+    """일반 첨부파일(.hwp, .pdf, .mp4, 이미지 등)을 저장하고 g6_board_file 레코드를 생성합니다."""
+    if not upload_file or not upload_file.filename:
+        return ""
+    contents = await upload_file.read()
+    if not contents:
+        return ""
+
+    save_dir = f"data/file/{bo_table}"
+    os.makedirs(save_dir, exist_ok=True)
+    orig_name = os.path.basename(upload_file.filename)
+    ext = os.path.splitext(orig_name)[1].lower()[:10]
+
+    # 이미지 파일이면 자동 WebP 최적화 저장
+    if ext in IMAGE_EXTS:
+        try:
+            img = Image.open(io.BytesIO(contents))
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            if img.width > 1400:
+                ratio = 1400 / float(img.width)
+                img = img.resize((1400, int(float(img.height) * ratio)), Image.Resampling.LANCZOS)
+            saved_name = f"{uuid.uuid4().hex[:16]}.webp"
+            filepath = os.path.join(save_dir, saved_name)
+            img.save(filepath, "WEBP", quality=85, optimize=True)
+            filesize = os.path.getsize(filepath)
+        except Exception:
+            saved_name = f"{uuid.uuid4().hex[:16]}{ext}"
+            filepath = os.path.join(save_dir, saved_name)
+            with open(filepath, "wb") as f:
+                f.write(contents)
+            filesize = len(contents)
+    else:
+        saved_name = f"{uuid.uuid4().hex[:16]}{ext}"
+        filepath = os.path.join(save_dir, saved_name)
+        with open(filepath, "wb") as f:
+            f.write(contents)
+        filesize = len(contents)
+
+    db.add(
+        BoardFile(
+            bo_table=bo_table,
+            wr_id=wr_id,
+            bf_no=bf_no,
+            bf_source=orig_name,
+            bf_file=saved_name,
+            bf_download=0,
+            bf_content="",
+            bf_filesize=filesize,
+        )
+    )
+    return f"/{filepath}" if is_image_path(saved_name) else ""
+
+
 def extract_thumbnail_from_content(wr_content: str) -> str:
     img_match = re.search(r'<img[^>]+src="([^">]+)"', wr_content)
     if img_match:
@@ -146,6 +219,42 @@ async def editor_upload_image(
     return JSONResponse({"url": image_url})
 
 
+@router.get("/{bo_table}/download/{wr_id}/{bf_no}")
+async def download_board_file(
+    bo_table: str,
+    wr_id: int,
+    bf_no: int,
+    db: AsyncSession = Depends(get_async_db),
+):
+    """그누보드6 첨부파일(.hwp, .pdf, .mp4, 이미지 등)을 원본 한글 파일명(bf_source)으로 다운로드합니다."""
+    bf = await db.scalar(
+        select(BoardFile).where(
+            BoardFile.bo_table == bo_table,
+            BoardFile.wr_id == wr_id,
+            BoardFile.bf_no == bf_no,
+        )
+    )
+    if not bf or not bf.bf_file:
+        raise HTTPException(status_code=404, detail="첨부파일 정보가 존재하지 않습니다.")
+
+    clean_rel = bf.bf_file.lstrip("/")
+    if clean_rel.startswith("data/file/"):
+        file_path = clean_rel
+    else:
+        file_path = os.path.join("data", "file", bo_table, clean_rel)
+
+    if not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="서버에 실제 파일이 존재하지 않습니다.")
+
+    bf.bf_download = (bf.bf_download or 0) + 1
+    await db.commit()
+
+    orig_filename = bf.bf_source or os.path.basename(file_path)
+    encoded_name = quote(orig_filename)
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"}
+    return FileResponse(path=file_path, media_type="application/octet-stream", headers=headers)
+
+
 @router.get("/{bo_table}", response_class=HTMLResponse)
 async def board_list(
     bo_table: str,
@@ -157,6 +266,13 @@ async def board_list(
     board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
     if not board:
         raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
+    if get_user_level(request) < (board.bo_read_level or 1):
+        return HTMLResponse(f"<script>alert('글 읽기 권한(Lv.{board.bo_read_level} 이상)이 필요합니다. 로그인 후 이용해 주세요.'); location.href='/login';</script>", status_code=403)
+    if get_user_level(request) < (board.bo_write_level or 1):
+        return HTMLResponse(f"<script>alert('글쓰기 권한(Lv.{board.bo_write_level} 이상)이 없습니다.'); history.back();</script>", status_code=403)
+    user_level = get_user_level(request)
+    if user_level < (board.bo_list_level or 1):
+        return HTMLResponse(f"<script>alert('목록 보기 권한(Lv.{board.bo_list_level} 이상)이 필요합니다.'); history.back();</script>", status_code=403)
 
     all_boards = (await db.scalars(select(Board).order_by(Board.bo_order.asc(), Board.bo_table.asc()))).all()
     WriteModel = get_dynamic_write_model(bo_table)
@@ -187,22 +303,34 @@ async def board_list(
     stmt = base_stmt.order_by(WriteModel.wr_id.desc()).offset(offset).limit(page_size)
     posts = (await db.scalars(stmt)).all()
 
-    # 기존 그누보드6 첨부파일(g6_board_file)이 있는 게시글의 썸네일 자동 매핑
-    post_ids = [p.wr_id for p in posts if not p.wr_1]
+    # 첨부파일(g6_board_file) 조회 및 이미지 썸네일 / 일반 문서 첨부파일 구분 매핑
+    post_ids = [p.wr_id for p in posts]
+    file_info_map = {}
     if post_ids:
-        bf_stmt = select(BoardFile).where(
-            BoardFile.bo_table == bo_table,
-            BoardFile.wr_id.in_(post_ids),
-            BoardFile.bf_file != "",
+        bf_stmt = (
+            select(BoardFile)
+            .where(
+                BoardFile.bo_table == bo_table,
+                BoardFile.wr_id.in_(post_ids),
+                BoardFile.bf_file != "",
+            )
+            .order_by(BoardFile.bf_no.asc())
         )
         bfiles = (await db.scalars(bf_stmt)).all()
-        bf_map = {}
         for bf in bfiles:
-            if bf.wr_id not in bf_map:
-                bf_map[bf.wr_id] = f"/data/file/{bo_table}/{bf.bf_file}"
-        for p in posts:
-            if not p.wr_1:
-                p.wr_1 = bf_map.get(p.wr_id, "") or extract_thumbnail_from_post(p)
+            info = file_info_map.setdefault(bf.wr_id, {"thumb": "", "files": []})
+            info["files"].append(bf.bf_source or bf.bf_file)
+            if not info["thumb"] and is_image_path(bf.bf_file):
+                clean_f = bf.bf_file.lstrip("/")
+                info["thumb"] = f"/{clean_f}" if clean_f.startswith("data/file/") else f"/data/file/{bo_table}/{clean_f}"
+
+    for p in posts:
+        f_info = file_info_map.get(p.wr_id, {"thumb": "", "files": []})
+        p.attached_files = f_info["files"]
+        if not is_image_path(getattr(p, "wr_1", "")):
+            p.wr_1 = ""
+        if not p.wr_1:
+            p.wr_1 = f_info["thumb"] or extract_thumbnail_from_post(p)
 
     pop_stmt = (
         select(Popular.pp_word, func.count(Popular.pp_id).label("cnt"))
@@ -237,13 +365,14 @@ async def board_write(
     wr_subject: str = Form(...),
     wr_content: str = Form(...),
     image_file: UploadFile | None = File(default=None),
+    attach_files: list[UploadFile] = File(default=[]),
     db: AsyncSession = Depends(get_async_db),
 ):
     board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
     if not board:
         raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
 
-    image_url = await save_image_as_webp(image_file, bo_table) if image_file else ""
+    image_url = await save_image_as_webp(image_file, bo_table) if (image_file and image_file.filename) else ""
     if not image_url:
         image_url = extract_thumbnail_from_content(wr_content)
 
@@ -264,6 +393,18 @@ async def board_write(
     )
     db.add(new_post)
     await db.flush()
+
+    # 다중 첨부파일(.hwp, .pdf, .mp4, 추가 이미지 등) 저장
+    bf_no = 0
+    for uf in attach_files:
+        if uf and uf.filename:
+            thumb_candidate = await save_board_attachment(uf, bo_table, new_post.wr_id, bf_no, db)
+            if thumb_candidate and not new_post.wr_1:
+                new_post.wr_1 = thumb_candidate
+            bf_no += 1
+
+    if bf_no > 0:
+        new_post.wr_file = bf_no + (1 if image_url else 0)
 
     new_post.wr_parent = new_post.wr_id
     board.bo_count_write += 1
@@ -292,18 +433,21 @@ async def board_view(
     post.wr_hit += 1
     await db.commit()
 
-    # 기존 그누보드6의 첨부파일(g6_board_file) 및 링크(wr_link1) 자동 통합
     bfiles = (await db.scalars(
         select(BoardFile)
         .where(BoardFile.bo_table == bo_table, BoardFile.wr_id == wr_id, BoardFile.bf_file != "")
         .order_by(BoardFile.bf_no.asc())
     )).all()
-    if bfiles and not post.wr_1:
-        post.wr_1 = f"/data/file/{bo_table}/{bfiles[0].bf_file}"
 
-    # 기존 그누보드6에서 wr_link1에 유튜브 주소를 넣었던 경우 본문 상단에 자동 추가
+    # 각 첨부파일의 안전한 정적 URL 계산 (중복 경로 방지)
+    for bf in bfiles:
+        clean_f = bf.bf_file.lstrip("/")
+        bf.static_url = f"/{clean_f}" if clean_f.startswith("data/file/") else f"/data/file/{bo_table}/{clean_f}"
+        bf.is_image = is_image_path(bf.bf_file)
+        bf.is_video = bf.bf_file.lower().endswith(VIDEO_EXTS)
+
     if getattr(post, "wr_link1", "") and post.wr_link1 not in (post.wr_content or ""):
-        post.wr_content = f'<p><a href="{post.wr_link1}">{post.wr_link1}</a></p>\n' + (post.wr_content or "")
+        post.wr_content = f'<p><a href="{post.wr_link1}" target="_blank" class="text-indigo-600 underline">{post.wr_link1}</a></p>\n' + (post.wr_content or "")
 
     c_stmt = (
         select(WriteModel)
@@ -348,6 +492,7 @@ async def board_edit(
     wr_subject: str = Form(...),
     wr_content: str = Form(...),
     image_file: UploadFile | None = File(default=None),
+    attach_files: list[UploadFile] = File(default=[]),
     db: AsyncSession = Depends(get_async_db),
 ):
     WriteModel = get_dynamic_write_model(bo_table)
@@ -364,12 +509,25 @@ async def board_edit(
         new_image_url = await save_image_as_webp(image_file, bo_table)
         if new_image_url:
             post.wr_1 = new_image_url
-            post.wr_file = 1
+            post.wr_file = max(post.wr_file or 0, 1)
     else:
         extracted = extract_thumbnail_from_content(wr_content)
-        if extracted:
+        if extracted and not post.wr_1:
             post.wr_1 = extracted
-            post.wr_file = 1
+
+    # 추가 첨부파일 업로드 처리
+    max_no = await db.scalar(
+        select(func.max(BoardFile.bf_no)).where(BoardFile.bo_table == bo_table, BoardFile.wr_id == wr_id)
+    )
+    next_bf_no = (max_no + 1) if max_no is not None else 0
+    added = 0
+    for uf in attach_files:
+        if uf and uf.filename:
+            await save_board_attachment(uf, bo_table, wr_id, next_bf_no, db)
+            next_bf_no += 1
+            added += 1
+    if added > 0:
+        post.wr_file = (post.wr_file or 0) + added
 
     await db.commit()
     return RedirectResponse(url=f"/board/{bo_table}/{wr_id}", status_code=303)
@@ -385,6 +543,8 @@ async def board_comment_write(
     db: AsyncSession = Depends(get_async_db),
 ):
     board = await db.scalar(select(Board).where(Board.bo_table == bo_table))
+    if board and get_user_level(request) < (board.bo_comment_level or 1):
+        return HTMLResponse(f"<div class='p-3 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold'>⚠️ 댓글 작성 권한(Lv.{board.bo_comment_level} 이상)이 없습니다.</div>", status_code=403)
     WriteModel = get_dynamic_write_model(bo_table)
     parent = await db.scalar(select(WriteModel).where(WriteModel.wr_id == wr_id))
     if not parent:

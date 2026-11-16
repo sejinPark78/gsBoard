@@ -17,7 +17,18 @@ from core.models import Config, Board, BoardGroup, Member, BoardNew, Popular, ge
 router = APIRouter(tags=["admin"])
 templates = Jinja2Templates(directory="templates")
 
-# 엄격한 영문/표준 이메일 정규식 (adc@닷컴 같은 비표준 도메인 원천 차단)
+ADMIN_LEVEL = 7
+
+LEVEL_NAMES = {
+    1: "Lv.1 손님(비회원)",
+    2: "Lv.2 일반회원",
+    3: "Lv.3 정회원(성도)",
+    4: "Lv.4 세례교인/봉사자",
+    5: "Lv.5 직분자/구역장",
+    6: "Lv.6 교역자/목사",
+    7: "Lv.7 최고관리자",
+}
+
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
 
@@ -25,8 +36,15 @@ def hash_pw(password: str) -> str:
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
+def clamp_level(val, default: int = 1) -> int:
+    try:
+        v = int(val)
+        return max(1, min(ADMIN_LEVEL, v))
+    except (ValueError, TypeError):
+        return default
+
+
 def send_verification_email_task(to_email: str, mb_nick: str, verify_url: str):
-    """백그라운드에서 실제 인증 이메일을 발송합니다 (SMTP 설정 시 작동)."""
     if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
         print(f"📧 [이메일 인증 링크 발급] 수신자: {to_email} | 인증 URL: {verify_url}")
         return
@@ -60,7 +78,6 @@ def send_verification_email_task(to_email: str, mb_nick: str, verify_url: str):
         print(f"⚠️ 이메일 발송 실패: {e}")
 
 
-# 1. 로그인 화면 및 처리 (이메일 미인증 계정 차단 포함)
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request, verified: int = 0):
     msg = "✅ 이메일 인증이 완료되었습니다! 이제 로그인하실 수 있습니다." if verified else None
@@ -86,8 +103,8 @@ async def login_submit(
             context={"title": "로그인 - GS-Board", "error": "아이디 또는 비밀번호가 일치하지 않습니다.", "success": None},
         )
 
-    # 최고관리자(레벨 10)가 아닌데 이메일 인증 토큰(mb_email_certify2)이 남아있고 인증일시(mb_email_certify)가 없으면 차단
-    if member.mb_level < 10 and member.mb_email_certify2 and not member.mb_email_certify:
+    eff_level = min(ADMIN_LEVEL, max(1, member.mb_level or 2))
+    if eff_level < ADMIN_LEVEL and member.mb_email_certify2 and not member.mb_email_certify:
         return templates.TemplateResponse(
             request=request,
             name="login.html",
@@ -100,11 +117,10 @@ async def login_submit(
 
     request.session["mb_id"] = member.mb_id
     request.session["mb_nick"] = member.mb_nick
-    request.session["mb_level"] = member.mb_level
-    return RedirectResponse(url="/" if member.mb_level < 10 else "/admin", status_code=303)
+    request.session["mb_level"] = eff_level
+    return RedirectResponse(url="/" if eff_level < ADMIN_LEVEL else "/admin", status_code=303)
 
 
-# 2. 비동기 회원가입 화면 및 이메일 검증/인증토큰 발급
 @router.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request):
     return templates.TemplateResponse(
@@ -132,7 +148,6 @@ async def register_submit(
             context={"title": "회원가입 - GS-Board", "error": "아이디는 영문/숫자 3자 이상이어야 합니다.", "verify_preview_url": None},
         )
 
-    # 이메일 정규식 검증 (adc@닷컴 등 차단)
     clean_email = mb_email.strip().lower()
     if not EMAIL_REGEX.match(clean_email):
         return templates.TemplateResponse(
@@ -145,7 +160,6 @@ async def register_submit(
             },
         )
 
-    # 아이디 및 이메일 중복 검사
     id_exists = await db.scalar(select(Member).where(Member.mb_id == clean_id))
     if id_exists:
         return templates.TemplateResponse(
@@ -162,7 +176,6 @@ async def register_submit(
             context={"title": "회원가입 - GS-Board", "error": "이미 가입된 이메일 주소입니다.", "verify_preview_url": None},
         )
 
-    # 보안 인증 토큰 발급
     token = secrets.token_urlsafe(24)
     new_member = Member(
         mb_id=clean_id,
@@ -172,8 +185,8 @@ async def register_submit(
         mb_email=clean_email,
         mb_level=2,
         mb_point=1000,
-        mb_email_certify=None,       # 아직 미인증 상태
-        mb_email_certify2=token,     # 인증 토큰 저장
+        mb_email_certify=None,
+        mb_email_certify2=token,
         mb_ip=request.client.host if request.client else "127.0.0.1",
     )
     db.add(new_member)
@@ -182,7 +195,6 @@ async def register_submit(
     base_url = str(request.base_url).rstrip("/")
     verify_url = f"{base_url}/verify-email?mb_id={clean_id}&token={token}"
 
-    # FastAPI 비동기 백그라운드 큐로 인증 메일 발송
     background_tasks.add_task(send_verification_email_task, clean_email, mb_nick, verify_url)
 
     return templates.TemplateResponse(
@@ -198,7 +210,6 @@ async def register_submit(
     )
 
 
-# 3. 이메일 인증 링크 클릭 시 계정 활성화 처리
 @router.get("/verify-email")
 async def verify_email(
     request: Request,
@@ -214,15 +225,13 @@ async def verify_email(
             context={"title": "인증 실패 - GS-Board", "error": "유효하지 않거나 이미 만료된 인증 링크입니다.", "success": None},
         )
 
-    # 인증 완료 기록 및 토큰 비우기
     member.mb_email_certify = datetime.now()
     member.mb_email_certify2 = ""
     await db.commit()
 
-    # 인증 완료 즉시 자동 로그인시켜 홈으로 이동
     request.session["mb_id"] = member.mb_id
     request.session["mb_nick"] = member.mb_nick
-    request.session["mb_level"] = member.mb_level
+    request.session["mb_level"] = min(ADMIN_LEVEL, max(1, member.mb_level or 2))
     return RedirectResponse(url="/", status_code=303)
 
 
@@ -235,13 +244,16 @@ async def logout(request: Request):
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_dashboard(
     request: Request,
+    saved: int = 0,
     db: AsyncSession = Depends(get_async_db),
 ):
-    if request.session.get("mb_level", 1) < 10:
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
         return RedirectResponse(url="/login", status_code=303)
 
     config = await db.scalar(select(Config).limit(1))
-    boards = (await db.scalars(select(Board).order_by(Board.bo_table.asc()))).all()
+    boards = (await db.scalars(select(Board).order_by(Board.bo_order.asc(), Board.bo_table.asc()))).all()
+    groups = (await db.scalars(select(BoardGroup).order_by(BoardGroup.gr_order.asc(), BoardGroup.gr_id.asc()))).all()
+    members = (await db.scalars(select(Member).order_by(Member.mb_level.desc(), Member.mb_no.desc()).limit(100))).all()
     member_count = await db.scalar(select(func.count()).select_from(Member))
     new_post_count = await db.scalar(select(func.count()).select_from(BoardNew))
     popular_words = (await db.scalars(select(Popular).order_by(Popular.pp_id.desc()).limit(20))).all()
@@ -253,11 +265,105 @@ async def admin_dashboard(
             "title": "관리자 대시보드 - GS-Board",
             "config": config,
             "boards": boards,
+            "groups": groups,
+            "members": members,
+            "level_names": LEVEL_NAMES,
             "member_count": member_count,
             "new_post_count": new_post_count,
             "popular_words": popular_words,
+            "saved": saved,
         },
     )
+
+
+@router.post("/admin/boards/bulk-update")
+async def admin_bulk_update_boards(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    """그누보드6 스타일 게시판 설정 + 출력순서 + 7단계 권한(목록/읽기/쓰기/댓글) 일괄 저장"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+
+    form = await request.form()
+    boards = (await db.scalars(select(Board))).all()
+
+    for b in boards:
+        t = b.bo_table
+        if f"bo_subject_{t}" in form:
+            b.bo_subject = str(form.get(f"bo_subject_{t}")).strip()
+        if f"gr_id_{t}" in form:
+            b.gr_id = str(form.get(f"gr_id_{t}")).strip()
+        if f"bo_skin_{t}" in form:
+            b.bo_skin = str(form.get(f"bo_skin_{t}")).strip()
+            b.bo_mobile_skin = b.bo_skin
+        if f"bo_order_{t}" in form:
+            try:
+                b.bo_order = int(form.get(f"bo_order_{t}", 0))
+            except ValueError:
+                b.bo_order = 0
+        if f"bo_list_level_{t}" in form:
+            b.bo_list_level = clamp_level(form.get(f"bo_list_level_{t}"), 1)
+        if f"bo_read_level_{t}" in form:
+            b.bo_read_level = clamp_level(form.get(f"bo_read_level_{t}"), 1)
+        if f"bo_write_level_{t}" in form:
+            b.bo_write_level = clamp_level(form.get(f"bo_write_level_{t}"), 2)
+        if f"bo_comment_level_{t}" in form:
+            b.bo_comment_level = clamp_level(form.get(f"bo_comment_level_{t}"), 2)
+
+        b.bo_use_search = 1 if form.get(f"bo_use_search_{t}") == "1" else 0
+
+    await db.commit()
+    return RedirectResponse(url="/admin?saved=1", status_code=303)
+
+
+@router.post("/admin/members/bulk-update")
+async def admin_bulk_update_members(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    """회원 등급(1~7단계), 닉네임, 포인트, 이메일 인증 상태 일괄 저장"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+
+    form = await request.form()
+    members = (await db.scalars(select(Member))).all()
+
+    for m in members:
+        no = m.mb_no
+        if f"mb_nick_{no}" in form:
+            m.mb_nick = str(form.get(f"mb_nick_{no}")).strip()
+        if f"mb_level_{no}" in form:
+            m.mb_level = clamp_level(form.get(f"mb_level_{no}"), 2)
+        if f"mb_point_{no}" in form:
+            try:
+                m.mb_point = int(form.get(f"mb_point_{no}", 0))
+            except ValueError:
+                pass
+        if form.get(f"mb_certify_{no}") == "1":
+            if not m.mb_email_certify:
+                m.mb_email_certify = datetime.now()
+            m.mb_email_certify2 = ""
+
+    await db.commit()
+    return RedirectResponse(url="/admin?saved=1", status_code=303)
+
+
+@router.post("/admin/members/{mb_no}/delete")
+async def admin_delete_member(
+    mb_no: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+
+    target = await db.scalar(select(Member).where(Member.mb_no == mb_no))
+    if target and target.mb_id != request.session.get("mb_id"):
+        await db.execute(delete(Member).where(Member.mb_no == mb_no))
+        await db.commit()
+
+    return RedirectResponse(url="/admin?saved=1", status_code=303)
 
 
 @router.post("/admin/config/update")
@@ -267,7 +373,7 @@ async def admin_update_config(
     cf_intercept_ip: str = Form(default=""),
     db: AsyncSession = Depends(get_async_db),
 ):
-    if request.session.get("mb_level", 1) < 10:
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
         return RedirectResponse(url="/login", status_code=303)
 
     config = await db.scalar(select(Config).limit(1))
@@ -276,7 +382,7 @@ async def admin_update_config(
         config.cf_intercept_ip = cf_intercept_ip.strip()
         await db.commit()
 
-    return RedirectResponse(url="/admin", status_code=303)
+    return RedirectResponse(url="/admin?saved=1", status_code=303)
 
 
 @router.post("/admin/board/create")
@@ -284,22 +390,34 @@ async def admin_create_board(
     request: Request,
     bo_table: str = Form(...),
     bo_subject: str = Form(...),
+    bo_order: int = Form(default=12),
     db: AsyncSession = Depends(get_async_db),
 ):
-    if request.session.get("mb_level", 1) < 10:
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
         return RedirectResponse(url="/login", status_code=303)
 
     clean_table = "".join(c for c in bo_table.lower() if c.isalnum() or c == "_")
     exists = await db.scalar(select(Board).where(Board.bo_table == clean_table))
     if not exists and clean_table:
-        db.add(Board(bo_table=clean_table, gr_id="community", bo_subject=bo_subject))
+        db.add(
+            Board(
+                bo_table=clean_table,
+                gr_id="community",
+                bo_subject=bo_subject,
+                bo_order=bo_order,
+                bo_list_level=1,
+                bo_read_level=1,
+                bo_write_level=2,
+                bo_comment_level=2,
+            )
+        )
         await db.commit()
 
         WriteModel = get_dynamic_write_model(clean_table)
         async with async_engine.begin() as conn:
             await conn.run_sync(WriteModel.__table__.create, checkfirst=True)
 
-    return RedirectResponse(url="/admin", status_code=303)
+    return RedirectResponse(url="/admin?saved=1", status_code=303)
 
 
 @router.post("/admin/popular/{pp_id}/delete")
@@ -308,7 +426,7 @@ async def admin_delete_popular(
     request: Request,
     db: AsyncSession = Depends(get_async_db),
 ):
-    if request.session.get("mb_level", 1) < 10:
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
         return RedirectResponse(url="/login", status_code=303)
     await db.execute(delete(Popular).where(Popular.pp_id == pp_id))
     await db.commit()
@@ -320,7 +438,7 @@ async def admin_clear_popular(
     request: Request,
     db: AsyncSession = Depends(get_async_db),
 ):
-    if request.session.get("mb_level", 1) < 10:
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
         return RedirectResponse(url="/login", status_code=303)
     await db.execute(delete(Popular))
     await db.commit()

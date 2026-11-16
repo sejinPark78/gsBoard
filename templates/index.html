@@ -13,7 +13,7 @@
             <p class="text-sm sm:text-base text-indigo-100 leading-relaxed">
                 SQLAlchemy 2.0 비동기 엔진과 자동 WebP 이미지 파이프라인, 최신 리치 에디터가 결합된 차세대 커뮤니티 플랫폼입니다.
             </p>
-            <form action="/board/free" method="get" class="pt-2 flex gap-2 max-w-lg">
+            <form action="/search" method="get" class="pt-2 flex gap-2 max-w-lg">
                 <input type="text" name="q" placeholder="찾으시는 게시글이나 키워드를 검색하세요..." class="flex-1 px-4 py-3 rounded-2xl bg-white/95 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-white shadow-sm">
                 <button type="submit" class="px-5 py-3 rounded-2xl bg-slate-900/90 hover:bg-slate-900 text-white text-sm font-semibold transition shrink-0 cursor-pointer">
                     🔍 검색
@@ -23,7 +23,7 @@
             <div class="flex items-center gap-2 flex-wrap pt-1 text-xs text-indigo-100">
                 <span class="font-bold">🔥 인기 키워드:</span>
                 {% for kw in popular_keywords %}
-                <a href="/board/free?q={{ kw }}" class="px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 transition">#{{ kw }}</a>
+                <a href="/search?q={{ kw }}" class="px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 transition">#{{ kw }}</a>
                 {% endfor %}
             </div>
             {% endif %}
@@ -60,7 +60,7 @@
     <section class="space-y-4">
         <div class="flex items-center justify-between">
             <h2 class="text-lg font-bold">📌 게시판별 최신글</h2>
-            {% if request.session.get('mb_level', 0) >= 10 %}
+            {% if request.session.get('mb_level', 0) >= 7 %}
             <a href="/admin" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">+ 새 게시판 만들기</a>
             {% endif %}
         </div>

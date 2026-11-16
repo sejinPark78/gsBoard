@@ -123,8 +123,10 @@ async def portal_home(request: Request, db: AsyncSession = Depends(get_async_db)
                         BoardFile.bo_table == b.bo_table,
                         BoardFile.wr_id == p.wr_id,
                         BoardFile.bf_file != "",
-                    ).limit(1)
+                    ).order_by(BoardFile.bf_no.asc()).limit(1)
                 )
+                if bf and not bf.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp')):
+                    bf = None
                 p.wr_1 = f"/data/file/{b.bo_table}/{bf}" if bf else extract_thumbnail_from_post(p)
             if p.wr_1 and len(gallery_posts) < 8:
                 gallery_posts.append({"bo_table": b.bo_table, "bo_subject": b.bo_subject, "post": p})
@@ -165,3 +167,107 @@ async def system_status(db: AsyncSession = Depends(get_async_db)):
         "mysql_version": mysql_version,
         "redis_status": redis_status,
     }
+
+
+@app.get("/search", response_class=HTMLResponse)
+async def global_search(
+    request: Request,
+    q: str = "",
+    bo_table: str = "",
+    db: AsyncSession = Depends(get_async_db),
+):
+    """전체 게시판 비동기 통합 검색 (검색 허용 + 권한 충족 게시판 대상)"""
+    from sqlalchemy import or_
+    from api.board import is_valid_search_word, is_image_path
+
+    config = await db.scalar(select(Config).limit(1))
+    clean_q = q.strip()
+    user_level = min(7, max(1, int(request.session.get("mb_level", 1) or 1)))
+
+    # 검색 허용(bo_use_search=1) 및 목록 접근 권한(bo_list_level) 충족 게시판 조회
+    stmt = (
+        select(Board)
+        .where(Board.bo_use_search == 1, Board.bo_list_level <= user_level)
+        .order_by(Board.bo_order.asc(), Board.bo_table.asc())
+    )
+    searchable_boards = (await db.scalars(stmt)).all()
+
+    search_results = []
+    total_hits = 0
+
+    if clean_q:
+        if is_valid_search_word(clean_q):
+            client_ip = request.client.host if request.client else "127.0.0.1"
+            db.add(Popular(pp_word=clean_q, pp_ip=client_ip))
+            await db.commit()
+
+        for b in searchable_boards:
+            if bo_table and b.bo_table != bo_table:
+                continue
+            WriteModel = get_dynamic_write_model(b.bo_table)
+            try:
+                filter_cond = or_(
+                    WriteModel.wr_subject.contains(clean_q),
+                    WriteModel.wr_content.contains(clean_q),
+                    WriteModel.wr_name.contains(clean_q),
+                )
+                cnt = await db.scalar(
+                    select(func.count()).select_from(WriteModel).where(WriteModel.wr_is_comment == 0, filter_cond)
+                ) or 0
+                if cnt == 0:
+                    continue
+
+                posts = (await db.scalars(
+                    select(WriteModel)
+                    .where(WriteModel.wr_is_comment == 0, filter_cond)
+                    .order_by(WriteModel.wr_id.desc())
+                    .limit(10 if not bo_table else 30)
+                )).all()
+
+                # 첨부파일 및 썸네일 매핑
+                for p in posts:
+                    bfiles = (await db.scalars(
+                        select(BoardFile).where(
+                            BoardFile.bo_table == b.bo_table,
+                            BoardFile.wr_id == p.wr_id,
+                            BoardFile.bf_file != "",
+                        ).order_by(BoardFile.bf_no.asc())
+                    )).all()
+                    p.attached_files = [bf.bf_source or bf.bf_file for bf in bfiles]
+                    if not is_image_path(getattr(p, "wr_1", "")):
+                        p.wr_1 = ""
+                    if not p.wr_1:
+                        for bf in bfiles:
+                            if is_image_path(bf.bf_file):
+                                clean_f = bf.bf_file.lstrip("/")
+                                p.wr_1 = f"/{clean_f}" if clean_f.startswith("data/file/") else f"/data/file/{b.bo_table}/{clean_f}"
+                                break
+                        if not p.wr_1:
+                            p.wr_1 = extract_thumbnail_from_post(p)
+
+                total_hits += cnt
+                search_results.append({"board": b, "count": cnt, "posts": posts})
+            except Exception:
+                continue
+
+    pop_stmt = (
+        select(Popular.pp_word, func.count(Popular.pp_id).label("cnt"))
+        .group_by(Popular.pp_word)
+        .order_by(func.count(Popular.pp_id).desc())
+        .limit(7)
+    )
+    popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="search.html",
+        context={
+            "config": config,
+            "q": clean_q,
+            "selected_bo_table": bo_table,
+            "search_results": search_results,
+            "total_hits": total_hits,
+            "popular_keywords": popular_keywords,
+            "title": f"'{clean_q}' 통합검색 결과 - {config.cf_title if config else 'GS-Board'}" if clean_q else "통합검색 - GS-Board",
+        },
+    )

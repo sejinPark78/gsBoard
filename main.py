@@ -76,11 +76,25 @@ app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
 @app.middleware("http")
 async def ip_intercept_middleware(request: Request, call_next):
     client_ip = request.client.host if request.client else ""
-    if client_ip and not request.url.path.startswith("/static"):
+    if not request.url.path.startswith(("/static", "/data")):
         async with AsyncSessionLocal() as session:
-            intercept_ip = await session.scalar(select(Config.cf_intercept_ip).limit(1))
-            if intercept_ip and is_ip_blocked(client_ip, intercept_ip):
+            cfg = await session.scalar(select(Config).limit(1))
+            if cfg and cfg.cf_intercept_ip and client_ip and is_ip_blocked(client_ip, cfg.cf_intercept_ip):
                 return PlainTextResponse("접근이 차단된 IP입니다. (Blocked by GS-Board Security)", status_code=403)
+            request.state.site_title = cfg.cf_title if (cfg and cfg.cf_title) else "비봉중앙교회"
+
+            groups = (await session.scalars(select(BoardGroup).order_by(BoardGroup.gr_order.asc(), BoardGroup.gr_id.asc()))).all()
+            boards = (await session.scalars(select(Board).order_by(Board.bo_order.asc(), Board.bo_table.asc()))).all()
+            nav_groups = []
+            for g in groups:
+                g_boards = [b for b in boards if b.gr_id == g.gr_id]
+                if g_boards:
+                    nav_groups.append({"gr_id": g.gr_id, "gr_subject": g.gr_subject, "boards": g_boards})
+            grouped_ids = {g.gr_id for g in groups}
+            other_boards = [b for b in boards if b.gr_id not in grouped_ids]
+            if other_boards:
+                nav_groups.append({"gr_id": "etc", "gr_subject": "기타게시판", "boards": other_boards})
+            request.state.nav_groups = nav_groups
     return await call_next(request)
 
 

@@ -145,7 +145,7 @@ async def save_image_as_webp(upload_file: UploadFile, bo_table: str) -> str:
 
 
 async def save_board_attachment(upload_file: UploadFile, bo_table: str, wr_id: int, bf_no: int, db: AsyncSession) -> str:
-    """일반 첨부파일(.hwp, .pdf, .mp4, 이미지 등)을 저장하고 g6_board_file 레코드를 생성합니다."""
+    """일반 첨부파일(.hwp, .pdf, .mp4, 이미지 등)을 저장하고 gs_board_file 레코드를 생성합니다."""
     if not upload_file or not upload_file.filename:
         return ""
     contents = await upload_file.read()
@@ -303,7 +303,7 @@ async def board_list(
     stmt = base_stmt.order_by(WriteModel.wr_id.desc()).offset(offset).limit(page_size)
     posts = (await db.scalars(stmt)).all()
 
-    # 첨부파일(g6_board_file) 조회 및 이미지 썸네일 / 일반 문서 첨부파일 구분 매핑
+    # 첨부파일(gs_board_file) 조회 및 이미지 썸네일 / 일반 문서 첨부파일 구분 매핑
     post_ids = [p.wr_id for p in posts]
     file_info_map = {}
     if post_ids:

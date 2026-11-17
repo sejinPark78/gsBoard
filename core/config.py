@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     DB_USER: str = "gnuuser"
     DB_PASSWORD: str = "gnupassword"
     DB_NAME: str = "gnuboard"
-    DB_TABLE_PREFIX: str = "g6_"
+    DB_TABLE_PREFIX: str = "gs_"
     
     REDIS_URL: str = "redis://redis:6379/0"
 

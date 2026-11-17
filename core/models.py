@@ -8,7 +8,7 @@ from core.config import settings
 PREFIX = settings.DB_TABLE_PREFIX
 
 
-# 1. 기본 환경설정 테이블 (g6_config)
+# 1. 기본 환경설정 테이블 (gs_config)
 class Config(Base):
     __tablename__ = f"{PREFIX}config"
 
@@ -36,7 +36,7 @@ class Config(Base):
     cf_add_meta: Mapped[str] = mapped_column(Text, default="")
 
 
-# 2. 회원 테이블 (g6_member - 기존 그누보드6 NOT NULL 제약조건 100% 호환)
+# 2. 회원 테이블 (gs_member - 기존 그누보드6 NOT NULL 제약조건 100% 호환)
 class Member(Base):
     __tablename__ = f"{PREFIX}member"
 
@@ -95,7 +95,7 @@ class Member(Base):
     mb_10: Mapped[str] = mapped_column(String(255), default="")
 
 
-# 3. 게시판 그룹 테이블 (g6_group)
+# 3. 게시판 그룹 테이블 (gs_group)
 class BoardGroup(Base):
     __tablename__ = f"{PREFIX}group"
 
@@ -107,7 +107,7 @@ class BoardGroup(Base):
     gr_order: Mapped[int] = mapped_column(Integer, default=0)
 
 
-# 4. 게시판 메타 설정 테이블 (g6_board)
+# 4. 게시판 메타 설정 테이블 (gs_board)
 class Board(Base):
     __tablename__ = f"{PREFIX}board"
 
@@ -189,7 +189,7 @@ class Board(Base):
     bo_sort_field: Mapped[str] = mapped_column(String(255), default="")
 
 
-# 5. 동적 게시글 추상 베이스 모델 (g6_write_{bo_table} 공통 규격)
+# 5. 동적 게시글 추상 베이스 모델 (gs_write_{bo_table} 공통 규격)
 class WriteBaseModel(Base):
     __abstract__ = True
 
@@ -258,7 +258,7 @@ def get_dynamic_write_model(bo_table: str) -> Type[WriteBaseModel]:
     return model_class
 
 
-# 6. 최신글 모아보기 테이블 (g6_board_new)
+# 6. 최신글 모아보기 테이블 (gs_board_new)
 class BoardNew(Base):
     __tablename__ = f"{PREFIX}board_new"
 
@@ -270,7 +270,7 @@ class BoardNew(Base):
     mb_id: Mapped[str] = mapped_column(String(20), index=True, default="")
 
 
-# 7. 인기검색어 테이블 (g6_popular)
+# 7. 인기검색어 테이블 (gs_popular)
 class Popular(Base):
     __tablename__ = f"{PREFIX}popular"
 
@@ -280,7 +280,7 @@ class Popular(Base):
     pp_ip: Mapped[str] = mapped_column(String(50), default="")
 
 
-# 8. 기존 그누보드6 첨부파일 호환 테이블 (g6_board_file)
+# 8. 기존 그누보드6 첨부파일 호환 테이블 (gs_board_file)
 class BoardFile(Base):
     __tablename__ = f"{PREFIX}board_file"
 

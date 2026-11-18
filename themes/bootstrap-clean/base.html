@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title | default('GS-Board | Bootstrap 5 Theme') }}</title>
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet" />
+    <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: 'Pretendard', sans-serif; background-color: #f4f6f9; }
+        [x-cloak] { display: none !important; }
+        /* Tailwind .collapse 와 Bootstrap .navbar-collapse 충돌 방지 */
+        .navbar-collapse.collapse { visibility: visible !important; }
+        .video-container { position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden; border-radius: 0.75rem; margin: 1rem 0; background: #000; }
+        .video-container iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+    </style>
+    <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm sticky-top py-2.5">
+        <div class="container" style="max-width: 1040px;">
+            <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="/">
+                <span class="badge bg-primary rounded-2 px-2 py-1">BS5</span>
+                <span>{{ request.state.site_title | default('비봉중앙교회') }}</span>
+            </a>
+
+            <div class="d-flex flex-wrap align-items-center justify-content-between flex-grow-1 ms-3 gap-2">
+                <ul class="navbar-nav d-flex flex-row flex-wrap align-items-center gap-1 mb-0">
+                    <li class="nav-item">
+                        <a class="nav-link px-2 text-white fw-semibold" href="/">홈</a>
+                    </li>
+                    {% for group in request.state.nav_groups | default([]) %}
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle px-2 text-white fw-semibold" href="#" role="button" data-bs-toggle="dropdown">
+                            {{ group.gr_subject }}
+                        </a>
+                        <ul class="dropdown-menu shadow border-0 rounded-3 position-absolute">
+                            {% for b in group.boards %}
+                            <li><a class="dropdown-item py-2 small fw-semibold" href="/board/{{ b.bo_table }}">{{ b.bo_subject }}</a></li>
+                            {% endfor %}
+                        </ul>
+                    </li>
+                    {% endfor %}
+                    <li class="nav-item">
+                        <a class="nav-link px-2 text-white fw-semibold" href="/search">🔍 통합검색</a>
+                    </li>
+                </ul>
+
+                <div class="d-flex align-items-center gap-2">
+                    {% if request.session.get('mb_level', 0) >= 7 %}
+                    <a href="/admin" class="btn btn-warning btn-sm fw-bold">⚙️ 관리자 (테마변경)</a>
+                    {% endif %}
+                    {% if request.session.get('mb_id') %}
+                    <span class="text-light small d-none d-sm-inline"><strong>{{ request.session.get('mb_nick') }}</strong>님</span>
+                    <a href="/logout" class="btn btn-outline-light btn-sm">로그아웃</a>
+                    {% else %}
+                    <a href="/login" class="btn btn-outline-light btn-sm">로그인</a>
+                    <a href="/register" class="btn btn-primary btn-sm">회원가입</a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container py-4" style="max-width: 1040px;">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="bg-white border-top py-4 mt-5 text-center text-muted small">
+        <div class="container">
+            Powered by <strong>GS-Board Multi-Theme Engine</strong> · Active Theme: <span class="badge bg-secondary">bootstrap-clean</span>
+            · <a href="/admin" class="text-primary fw-bold text-decoration-underline ms-1">⚙️ 관리자 대시보드 이동</a>
+        </div>
+    </footer>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

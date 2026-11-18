@@ -1,3 +1,5 @@
+from core.models import Menu, Content
+from core.theme import get_available_themes, render_themed_template
 import hashlib
 import re
 import secrets
@@ -12,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.database import get_async_db, async_engine
-from core.models import Config, Board, BoardGroup, Member, BoardNew, Popular, get_dynamic_write_model
+from core.models import Config, Board, BoardGroup, Menu, Content, Member, BoardNew, Popular, get_dynamic_write_model
 
 router = APIRouter(tags=["admin"])
 templates = Jinja2Templates(directory="templates")
@@ -81,9 +83,9 @@ def send_verification_email_task(to_email: str, mb_nick: str, verify_url: str):
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request, verified: int = 0):
     msg = "✅ 이메일 인증이 완료되었습니다! 이제 로그인하실 수 있습니다." if verified else None
-    return templates.TemplateResponse(
-        request=request,
-        name="login.html",
+    return render_themed_template(
+        request,
+        "login.html",
         context={"title": "로그인 - GS-Board", "error": None, "success": msg},
     )
 
@@ -123,9 +125,9 @@ async def login_submit(
 
 @router.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request):
-    return templates.TemplateResponse(
-        request=request,
-        name="register.html",
+    return render_themed_template(
+        request,
+        "register.html",
         context={"title": "회원가입 - GS-Board", "error": None, "verify_preview_url": None},
     )
 
@@ -197,9 +199,9 @@ async def register_submit(
 
     background_tasks.add_task(send_verification_email_task, clean_email, mb_nick, verify_url)
 
-    return templates.TemplateResponse(
-        request=request,
-        name="register.html",
+    return render_themed_template(
+        request,
+        "register.html",
         context={
             "title": "이메일 인증 대기 - GS-Board",
             "error": None,
@@ -258,9 +260,9 @@ async def admin_dashboard(
     new_post_count = await db.scalar(select(func.count()).select_from(BoardNew))
     popular_words = (await db.scalars(select(Popular).order_by(Popular.pp_id.desc()).limit(20))).all()
 
-    return templates.TemplateResponse(
-        request=request,
-        name="admin_dashboard.html",
+    return render_themed_template(
+        request,
+        "admin_dashboard.html",
         context={
             "title": "관리자 대시보드 - GS-Board",
             "config": config,
@@ -271,6 +273,10 @@ async def admin_dashboard(
             "member_count": member_count,
             "new_post_count": new_post_count,
             "popular_words": popular_words,
+            "menus": (await db.scalars(select(Menu).order_by(func.left(Menu.me_code, 2).asc(), func.length(Menu.me_code).asc(), Menu.me_order.asc(), Menu.me_id.asc()))).all(),
+            "contents": (await db.scalars(select(Content).order_by(Content.co_id.asc()))).all(),
+            "available_themes": get_available_themes(),
+            "available_themes": get_available_themes(),
             "saved": saved,
         },
     )
@@ -370,6 +376,7 @@ async def admin_delete_member(
 async def admin_update_config(
     request: Request,
     cf_title: str = Form(...),
+    cf_theme: str = Form(default="gs-modern"),
     cf_intercept_ip: str = Form(default=""),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -379,6 +386,8 @@ async def admin_update_config(
     config = await db.scalar(select(Config).limit(1))
     if config:
         config.cf_title = cf_title.strip()
+        config.cf_theme = cf_theme.strip()
+        config.cf_theme = cf_theme.strip()
         config.cf_intercept_ip = cf_intercept_ip.strip()
         await db.commit()
 
@@ -443,3 +452,113 @@ async def admin_clear_popular(
     await db.execute(delete(Popular))
     await db.commit()
     return RedirectResponse(url="/admin", status_code=303)
+
+
+@router.post("/admin/menus/bulk-update")
+async def admin_menus_bulk_update(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    """그누보드6 스타일 메뉴설정(이름, 링크, 새창, 순서, PC/모바일 사용) 일괄 저장"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    form = await request.form()
+    menus = (await db.scalars(select(Menu))).all()
+    for m in menus:
+        mid = m.me_id
+        if f"me_name_{mid}" in form:
+            m.me_name = str(form.get(f"me_name_{mid}")).strip()
+        if f"me_link_{mid}" in form:
+            m.me_link = str(form.get(f"me_link_{mid}")).strip()
+        if f"me_target_{mid}" in form:
+            m.me_target = str(form.get(f"me_target_{mid}")).strip()
+        if f"me_order_{mid}" in form:
+            try:
+                m.me_order = int(form.get(f"me_order_{mid}", 0))
+            except ValueError:
+                m.me_order = 0
+        if f"me_use_{mid}" in form:
+            m.me_use = int(form.get(f"me_use_{mid}", 1))
+            m.me_mobile_use = m.me_use
+    await db.commit()
+    return RedirectResponse(url="/admin?saved=1#menu-section", status_code=303)
+
+
+@router.post("/admin/menus/create")
+async def admin_menu_create(
+    request: Request,
+    parent_code: str = Form(default=""),
+    me_name: str = Form(...),
+    me_link: str = Form(default="#"),
+    me_order: int = Form(default=1),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """1차 대메뉴(2자리 코드) 또는 2차 하위메뉴(4자리 코드) 생성"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+
+    all_codes = (await db.scalars(select(Menu.me_code))).all()
+    if not parent_code:
+        # 1차 대메뉴 생성 (10, 20, 30...)
+        top_nums = [int(c) for c in all_codes if len(c) == 2 and c.isdigit()]
+        next_num = (max(top_nums) + 10) if top_nums else 10
+        new_code = f"{next_num:02d}"
+    else:
+        # 선택한 1차 메뉴 아래 2차 하위메뉴 생성 (1010, 1020...)
+        sub_nums = [int(c[2:]) for c in all_codes if len(c) == 4 and c.startswith(parent_code) and c[2:].isdigit()]
+        next_sub = (max(sub_nums) + 10) if sub_nums else 10
+        new_code = f"{parent_code}{next_sub:02d}"
+
+    db.add(Menu(me_code=new_code, me_name=me_name.strip(), me_link=me_link.strip() or "#", me_target="self", me_order=me_order, me_use=1, me_mobile_use=1))
+    await db.commit()
+    return RedirectResponse(url="/admin?saved=1#menu-section", status_code=303)
+
+
+@router.post("/admin/menus/{me_id}/delete")
+async def admin_menu_delete(
+    me_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    target = await db.scalar(select(Menu).where(Menu.me_id == me_id))
+    if target:
+        if len(target.me_code) == 2:
+            await db.execute(delete(Menu).where(Menu.me_code.like(f"{target.me_code}%")))
+        else:
+            await db.execute(delete(Menu).where(Menu.me_id == me_id))
+        await db.commit()
+    return RedirectResponse(url="/admin?saved=1#menu-section", status_code=303)
+
+
+@router.post("/admin/contents/create")
+async def admin_content_create(
+    request: Request,
+    co_id: str = Form(...),
+    co_subject: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """새 정적 페이지(gs_content) 생성 후 편집 화면으로 이동"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    clean_id = "".join(c for c in co_id.lower() if c.isalnum() or c == "_")[:20]
+    exists = await db.scalar(select(Content).where(Content.co_id == clean_id))
+    if not exists and clean_id:
+        db.add(Content(co_id=clean_id, co_subject=co_subject.strip(), co_content=f"<h2>{co_subject.strip()}</h2><p>내용을 입력해 주세요.</p>", co_html=1))
+        await db.commit()
+        return RedirectResponse(url=f"/content/{clean_id}?edit=1", status_code=303)
+    return RedirectResponse(url="/admin?saved=1#content-section", status_code=303)
+
+
+@router.post("/admin/contents/{co_id}/delete")
+async def admin_content_delete(
+    co_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    await db.execute(delete(Content).where(Content.co_id == co_id))
+    await db.commit()
+    return RedirectResponse(url="/admin?saved=1#content-section", status_code=303)

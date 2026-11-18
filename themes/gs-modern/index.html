@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-10">
+    <!-- 1. 히어로 배너 & 통합 검색바 -->
+    <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-8 sm:p-10 shadow-xl shadow-indigo-500/15">
+        <div class="relative z-10 max-w-2xl space-y-4">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-semibold">
+                ⚡ 100% Pure Async Python 3.13 CMS
+            </span>
+            <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight">
+                {{ config.cf_title if config else 'GS-Board 포털' }}
+            </h1>
+            <p class="text-sm sm:text-base text-indigo-100 leading-relaxed">
+                SQLAlchemy 2.0 비동기 엔진과 자동 WebP 이미지 파이프라인, 최신 리치 에디터가 결합된 차세대 커뮤니티 플랫폼입니다.
+            </p>
+            <form action="/search" method="get" class="pt-2 flex gap-2 max-w-lg">
+                <input type="text" name="q" placeholder="찾으시는 게시글이나 키워드를 검색하세요..." class="flex-1 px-4 py-3 rounded-2xl bg-white/95 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-white shadow-sm">
+                <button type="submit" class="px-5 py-3 rounded-2xl bg-slate-900/90 hover:bg-slate-900 text-white text-sm font-semibold transition shrink-0 cursor-pointer">
+                    🔍 검색
+                </button>
+            </form>
+            {% if popular_keywords %}
+            <div class="flex items-center gap-2 flex-wrap pt-1 text-xs text-indigo-100">
+                <span class="font-bold">🔥 인기 키워드:</span>
+                {% for kw in popular_keywords %}
+                <a href="/search?q={{ kw }}" class="px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 transition">#{{ kw }}</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- 2. 전체 게시판 통합 최신 포토/설교 스트림 (가장 최근에 올라온 글 4개 순서대로 자동 배치) -->
+    {% if gallery_posts %}
+    <section class="space-y-4">
+        <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold flex items-center gap-2">
+                <span>🖼️ 최신 업데이트 스트림</span>
+                <span class="text-xs font-normal text-slate-400">전체 게시판에 가장 최근 등록된 게시글 4선</span>
+            </h2>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {% for item in gallery_posts %}
+            <a href="/board/{{ item.bo_table }}/{{ item.post.wr_id }}" class="group bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden shadow-sm hover:shadow-md transition flex flex-col">
+                <div class="aspect-video bg-slate-100 dark:bg-slate-900 overflow-hidden relative">
+                    {% if item.post.wr_1 %}
+                    <img src="{{ item.post.wr_1 }}" alt="{{ item.post.wr_subject }}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
+                    {% else %}
+                    <div class="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-indigo-500/10 via-violet-500/10 to-purple-500/10 p-3 text-center">
+                        <span class="text-2xl mb-1">📖</span>
+                        <span class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 line-clamp-1">{{ item.bo_subject }}</span>
+                    </div>
+                    {% endif %}
+                    <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px] font-semibold backdrop-blur-sm">{{ item.bo_subject }}</span>
+                </div>
+                <div class="p-3 flex-1 flex flex-col justify-between">
+                    <div class="flex items-center gap-1 min-w-0">
+                        <h3 class="text-xs font-bold text-slate-800 dark:text-slate-100 group-hover:text-indigo-600 truncate">{{ item.post.wr_subject }}</h3>
+                        {% if item.post.wr_datetime | is_new %}
+                        <span class="inline-flex items-center justify-center w-4 h-4 rounded bg-emerald-500 text-white text-[9px] font-extrabold shrink-0" title="7일 이내 새글">N</span>
+                        {% endif %}
+                        {% if item.post.wr_hit | is_hot %}
+                        <span class="inline-flex items-center justify-center px-1 py-0.5 rounded bg-rose-50 dark:bg-rose-950 text-rose-500 text-[10px] shrink-0" title="조회수 100 이상 인기글">❤️</span>
+                        {% endif %}
+                    </div>
+                    <p class="text-[11px] text-slate-400 mt-1">{{ item.post.wr_name }} · 조회 {{ item.post.wr_hit }} · {{ item.post.wr_datetime.strftime('%m-%d') if item.post.wr_datetime else '' }}</p>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- 3. 전체 게시판별 최신글 위젯 그리드 -->
+    <section class="space-y-4">
+        <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold">📌 게시판별 최신글</h2>
+            {% if request.session.get('mb_level', 0) >= 7 %}
+            <a href="/admin" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">+ 새 게시판 만들기</a>
+            {% endif %}
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {% for widget in board_widgets %}
+            <div class="bg-white dark:bg-slate-800/90 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden flex flex-col justify-between">
+                <div>
+                    <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-700/70 flex items-center justify-between">
+                        <a href="/board/{{ widget.board.bo_table }}" class="font-bold text-base text-slate-900 dark:text-white hover:text-indigo-600 transition flex items-center gap-2">
+                            <span>{{ widget.board.bo_subject }}</span>
+                            <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">{{ widget.posts|length }}</span>
+                        </a>
+                        <a href="/board/{{ widget.board.bo_table }}" class="text-xs font-medium text-slate-400 hover:text-indigo-600">더보기 →</a>
+                    </div>
+                    <div class="divide-y divide-slate-100 dark:divide-slate-700/50">
+                        {% for post in widget.posts %}
+                        <a href="/board/{{ widget.board.bo_table }}/{{ post.wr_id }}" class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition group">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                {% if post.wr_1 %}
+                                <span class="text-xs shrink-0">🖼️</span>
+                                {% endif %}
+                                <span class="text-sm text-slate-700 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate font-medium">{{ post.wr_subject }}</span>
+                                {% if post.wr_datetime | is_new %}
+                                <span class="inline-flex items-center justify-center w-4 h-4 rounded bg-emerald-500 text-white text-[10px] font-extrabold shrink-0 shadow-xs" title="7일 이내 새글">N</span>
+                                {% endif %}
+                                {% if post.wr_hit | is_hot %}
+                                <span class="inline-flex items-center justify-center px-1 py-0.5 rounded bg-rose-50 dark:bg-rose-950/80 text-rose-500 text-[10px] shrink-0" title="조회수 100 이상 인기글">❤️</span>
+                                {% endif %}
+                                {% if post.wr_comment > 0 %}
+                                <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400 shrink-0">[{{ post.wr_comment }}]</span>
+                                {% endif %}
+                            </div>
+                            <span class="text-xs text-slate-400 shrink-0">{{ post.wr_datetime.strftime('%m-%d') if post.wr_datetime else '' }}</span>
+                        </a>
+                        {% else %}
+                        <div class="p-8 text-center text-xs text-slate-400">아직 등록된 게시글이 없습니다.</div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+</div>
+{% endblock %}

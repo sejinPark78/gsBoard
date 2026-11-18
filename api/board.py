@@ -1,3 +1,4 @@
+from core.theme import render_themed_template
 import io
 import os
 import re
@@ -112,6 +113,24 @@ templates.env.filters["strip_html"] = strip_html
 templates.env.filters["render_media"] = render_media_content
 templates.env.filters["thumb"] = extract_thumbnail_from_post
 templates.env.filters["is_image"] = is_image_path
+
+def is_new_post(dt) -> bool:
+    """작성 후 7일(168시간)이 지나지 않은 새 게시글인지 판별합니다."""
+    if not dt:
+        return False
+    from datetime import datetime, timedelta
+    return (datetime.now() - dt) <= timedelta(days=7)
+
+
+def is_hot_post(hit) -> bool:
+    """조회수 100회 이상인 인기 게시글인지 판별합니다."""
+    try:
+        return int(hit or 0) >= 100
+    except (ValueError, TypeError):
+        return False
+
+templates.env.filters["is_new"] = is_new_post
+templates.env.filters["is_hot"] = is_hot_post
 
 
 async def save_image_as_webp(upload_file: UploadFile, bo_table: str) -> str:
@@ -340,9 +359,9 @@ async def board_list(
     )
     popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
 
-    return templates.TemplateResponse(
-        request=request,
-        name="board_list.html",
+    return render_themed_template(
+        request,
+        "board_list.html",
         context={
             "board": board,
             "all_boards": all_boards,
@@ -456,9 +475,9 @@ async def board_view(
     )
     comments = (await db.scalars(c_stmt)).all()
 
-    return templates.TemplateResponse(
-        request=request,
-        name="board_view.html",
+    return render_themed_template(
+        request,
+        "board_view.html",
         context={
             "board": board,
             "post": post,
@@ -572,9 +591,9 @@ async def board_comment_write(
             .order_by(WriteModel.wr_id.asc())
         )
         comments = (await db.scalars(c_stmt)).all()
-        return templates.TemplateResponse(
-            request=request,
-            name="partials/comments.html",
+        return render_themed_template(
+            request,
+            "partials/comments.html",
             context={"board": board, "post": parent, "comments": comments},
         )
 
@@ -612,9 +631,9 @@ async def board_comment_delete(
         .order_by(WriteModel.wr_id.asc())
     )
     comments = (await db.scalars(c_stmt)).all()
-    return templates.TemplateResponse(
-        request=request,
-        name="partials/comments.html",
+    return render_themed_template(
+        request,
+        "partials/comments.html",
         context={"board": board, "post": parent, "comments": comments},
     )
 

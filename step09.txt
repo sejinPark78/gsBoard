@@ -505,3 +505,81 @@ EOF
 
 sudo docker compose restart web
 
+💡 핵심 기능: 스마트 폴백 (Smart Fallback 상속)
+새로운 테마를 만들 때 모든 HTML 파일을 다 만들 필요가 없습니다!
+
+예를 들어 themes/my-church-theme/ 폴더 안에 base.html과 index.html 단 2개의 파일만 넣어도 작동합니다.
+
+방문자가 게시판(board_list.html)이나 로그인(login.html)에 접속하면, GS-Board 테마 엔진이 my-church-theme에 없는 파일을 자동으로 기본 테마(gs-modern)에서 가져오되, 상단 메뉴와 레이아웃({% extends "base.html" %})은 my-church-theme/base.html의 디자인으로 감싸서 렌더링합니다.
+
+2. 3분 만에 새 테마(Bootstrap 등) 만들고 적용하는 법
+Step 1: 새 테마 폴더 생성
+Bash
+mkdir -p ~/gs-board/themes/my-bootstrap-theme
+Step 2: base.html 및 index.html 작성
+기존 샘플인 themes/bootstrap-clean/ 폴더의 파일을 복사해서 시작하면 가장 빠릅니다.
+
+Bash
+cp -r ~/gs-board/themes/bootstrap-clean/* ~/gs-board/themes/my-bootstrap-theme/
+Step 3: 관리자 페이지에서 테마 활성화
+웹 브라우저에서 최고관리자(Lv.7) 계정으로 로그인 후 /admin (관리자 대시보드)에 접속합니다.
+
+하단의 [🛡️ 사이트 기본 환경 & 스팸 IP 차단 설정] 영역에 있는 [🎨 홈페이지 디자인 테마 선택] 드롭다운을 엽니다.
+
+방금 만든 my-bootstrap-theme이 자동으로 목록에 나타납니다. 선택 후 [환경설정 저장] 버튼을 누르면 사이트 전체 디자인이 즉시 변경됩니다!
+
+3. 테마 제작 시 사용할 수 있는 공통 템플릿 변수 (Context API)
+어떤 프레임워크(Bootstrap, Tailwind 등)를 쓰든 아래의 Jinja2 변수들을 그대로 사용할 수 있습니다.
+
+① 모든 페이지 공통 (base.html)
+{{ request.state.site_title }}: 사이트 제목 (예: 비봉중앙교회)
+
+{{ request.state.active_theme }}: 현재 적용된 테마 폴더명
+
+{{ request.state.nav_groups }}: 상단 드롭다운 메뉴용 그룹 및 게시판 리스트
+
+반복문 예시:
+
+HTML
+{% for group in request.state.nav_groups %}
+    <!-- 그룹명: {{ group.gr_subject }} -->
+    {% for b in group.boards %}
+        <a href="/board/{{ b.bo_table }}">{{ b.bo_subject }}</a>
+    {% endfor %}
+{% endfor %}
+로그인 세션 정보:
+
+{{ request.session.get('mb_id') }}: 로그인한 회원 아이디
+
+{{ request.session.get('mb_nick') }}: 로그인한 회원 닉네임
+
+{{ request.session.get('mb_level', 1) }}: 회원 등급 (1~7단계, 7이면 최고관리자)
+
+② 포털 메인 화면 (index.html)
+{{ board_widgets }}: 출력순서(bo_order)대로 정렬된 게시판별 최신글 묶음
+
+{{ widget.board.bo_subject }} (게시판 제목), {{ widget.board.bo_table }} (테이블 ID)
+
+{% for post in widget.posts %} -> {{ post.wr_subject }}, {{ post.wr_name }}, {{ post.wr_datetime }}
+
+{{ gallery_posts }}: 최신 이미지/유튜브 썸네일이 있는 포토 게시글 리스트 (item.post.wr_1에 썸네일 URL 포함)
+
+{{ popular_keywords }}: 인기 검색어 배열
+EOF
+
+7. 웹서버 재시작
+sudo docker compose restart web
+
+
+---
+
+### ✨ 지금 바로 테스트해 보세요!
+
+1. 브라우저에서 **`http://localhost:8080/admin`** (관리자 대시보드)로 이동하여 **`Ctrl + F5`**(새로고침)를 눌러주세요.
+2. 아래쪽 **[🛡️ 사이트 기본 환경 & 스팸 IP 차단 설정]** 박스를 보시면 맨 위에 **`🎨 홈페이지 디자인 테마 선택`** 드롭다운이 생겼습니다!
+3. 여기서 **`bootstrap-clean (Bootstrap 5.3 클래식 테마)`**를 선택하고 **[환경설정 저장]**을 누른 뒤, 포털 메인(`http://localhost:8080`)으로 가보세요!
+   * 홈페이지 상단바가 **부트스트랩 5 고유의 다크 네비게이션 바**로 바뀌고, 메인 화면도 **부트스트랩 카드 그리드**로 즉시 변신합니다!
+   * 다시 관리자 화면에서 **`gs-modern (기본 Tailwind 모던 테마)`**을 선택하고 저장하면 원래의 세련된 보라색 모던 테마로 1초 만에 돌아옵니다.
+4. 프로젝트 폴더 안에 **`THEME_MANUAL.md`** 파일로 외부 개발자용 매뉴얼까지 깔끔하게 정리해 두었습니다.
+
+직접 관리자 페이지에서 테마를 `bootstrap-clean`으로 바꿨다가 `gs-modern`으로 되돌려 보시면서 잘 작동하는지 확인해 보세요!

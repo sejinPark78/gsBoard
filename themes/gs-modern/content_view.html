@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="{ openEditContent: {{ 'true' if edit_mode else 'false' }} }" class="space-y-6">
+    <!-- 상단 페이지 헤더 -->
+    <div class="bg-white dark:bg-slate-800 rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200/80 dark:border-slate-700/80">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-700">
+            <div>
+                <div class="flex items-center gap-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1">
+                    <span>📄 페이지 안내</span>
+                    <span>·</span>
+                    <span class="font-mono text-slate-400">{{ content.co_id }}</span>
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">{{ content.co_subject }}</h1>
+            </div>
+            <div class="flex items-center gap-2 self-start sm:self-auto">
+                <span class="text-xs text-slate-400 mr-2">조회 {{ content.co_hit }}</span>
+                {% if request.session.get('mb_level', 0) >= 7 %}
+                <button @click="openEditContent = !openEditContent" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+                    ✏️ 내용 편집
+                </button>
+                <a href="/admin#content-section" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold hover:bg-slate-200 transition">
+                    ⚙️ 목록관리
+                </a>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- 최고관리자 전용 인라인 에디터 -->
+        {% if request.session.get('mb_level', 0) >= 7 %}
+        <div x-show="openEditContent" x-cloak class="my-6 p-5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900 space-y-4">
+            <h3 class="font-bold text-sm text-indigo-600 dark:text-indigo-400">🛠️ '{{ content.co_subject }}' 정적 페이지 수정 (HTML 및 리치 에디터 지원)</h3>
+            <form id="contentEditForm" action="/content/{{ content.co_id }}/edit" method="post" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">페이지 제목</label>
+                    <input type="text" name="co_subject" value="{{ content.co_subject }}" required
+                           class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold">
+                </div>
+                <div x-data="{ rawMode: false }" class="space-y-2">
+                    <div class="flex items-center justify-between">
+                        <label class="block text-xs font-bold text-slate-500">본문 내용 (구글 지도 iframe 등은 'HTML 소스 직접 편집'에서 넣을 수 있습니다)</label>
+                        <button type="button" @click="rawMode = !rawMode" class="text-xs font-bold text-indigo-600 hover:underline cursor-pointer">
+                            <span x-show="!rawMode">💻 HTML 소스 직접 편집으로 전환</span>
+                            <span x-show="rawMode">📝 비주얼 에디터로 전환</span>
+                        </button>
+                    </div>
+                    <div x-show="!rawMode" class="bg-white dark:bg-slate-800 rounded-xl">
+                        <div id="quillContentEditor">{{ content.co_content | safe }}</div>
+                    </div>
+                    <textarea x-show="rawMode" id="coContentInput" name="co_content" rows="14"
+                              class="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-900 text-emerald-400 font-mono text-xs">{{ content.co_content }}</textarea>
+                </div>
+                <div class="flex justify-end gap-2">
+                    <button type="button" @click="openEditContent = false" class="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-bold cursor-pointer">취소</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md cursor-pointer">💾 저장하기</button>
+                </div>
+            </form>
+        </div>
+        {% endif %}
+
+        <!-- 실제 정적 페이지 본문 출력 영역 (이미지, 지도 iframe 등 100% 렌더링) -->
+        <div class="pt-6 post-content prose dark:prose-invert max-w-none leading-relaxed overflow-x-auto">
+            {{ content.co_content | safe }}
+        </div>
+    </div>
+</div>
+
+{% if request.session.get('mb_level', 0) >= 7 %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const editorEl = document.getElementById("quillContentEditor");
+    if (!editorEl) return;
+    const quill = new Quill("#quillContentEditor", {
+        theme: "snow",
+        modules: {
+            toolbar: [
+                [{ header: [1, 2, 3, false] }],
+                ["bold", "italic", "underline", "strike"],
+                [{ color: [] }, { background: [] }],
+                [{ align: [] }, { list: "ordered" }, { list: "bullet" }],
+                ["blockquote", "link", "image", "video"],
+                ["clean"]
+            ]
+        }
+    });
+    const form = document.getElementById("contentEditForm");
+    const textarea = document.getElementById("coContentInput");
+    quill.on("text-change", function () {
+        textarea.value = quill.root.innerHTML;
+    });
+});
+</script>
+{% endif %}
+{% endblock %}

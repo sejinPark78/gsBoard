@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-8">
+    <!-- 상단 통합 검색 헤더 박스 -->
+    <section class="bg-white dark:bg-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200/80 dark:border-slate-700/80">
+        <div class="max-w-2xl mx-auto space-y-4 text-center">
+            <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-xs font-bold">
+                🔍 전체 게시판 통합 검색
+            </span>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+                {% if q %}
+                '<span class="text-indigo-600 dark:text-indigo-400">{{ q }}</span>' 검색 결과 총 <span class="text-indigo-600 dark:text-indigo-400">{{ total_hits }}</span>건
+                {% else %}
+                찾으시는 설교, 주보, 게시글을 검색하세요
+                {% endif %}
+            </h1>
+
+            <form action="/search" method="get" class="flex gap-2 pt-2">
+                <input type="text" name="q" value="{{ q }}" placeholder="설교 제목, 본문 말씀, 작성자, 주보 검색..." required
+                       class="flex-1 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <button type="submit" class="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md shadow-indigo-500/20 transition cursor-pointer shrink-0">
+                    🔍 통합검색
+                </button>
+            </form>
+
+            {% if popular_keywords %}
+            <div class="flex items-center justify-center gap-2 flex-wrap pt-1 text-xs">
+                <span class="font-bold text-slate-400">🔥 인기 검색어:</span>
+                {% for kw in popular_keywords %}
+                <a href="/search?q={{ kw }}" class="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 hover:text-indigo-600 transition">#{{ kw }}</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </section>
+
+    {% if q %}
+        <!-- 게시판별 검색 건수 필터 탭 -->
+        {% if search_results %}
+        <div class="flex items-center gap-2 flex-wrap">
+            <a href="/search?q={{ q }}" class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition {% if not selected_bo_table %}bg-indigo-600 text-white shadow-sm{% else %}bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700{% endif %}">
+                전체 ({{ total_hits }})
+            </a>
+            {% for group in search_results %}
+            <a href="/search?q={{ q }}&bo_table={{ group.board.bo_table }}"
+               class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition {% if selected_bo_table == group.board.bo_table %}bg-indigo-600 text-white shadow-sm{% else %}bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400{% endif %}">
+                {{ group.board.bo_subject }} ({{ group.count }})
+            </a>
+            {% endfor %}
+        </div>
+
+        <!-- 게시판별 검색 결과 리스트 -->
+        <div class="space-y-6">
+            {% for group in search_results %}
+            <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+                <div class="px-6 py-4 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <h2 class="font-bold text-base text-slate-900 dark:text-white">{{ group.board.bo_subject }}</h2>
+                        <span class="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-xs font-bold">{{ group.count }}건</span>
+                    </div>
+                    <a href="/board/{{ group.board.bo_table }}?q={{ q }}" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                        이 게시판에서 전체 결과 보기 →
+                    </a>
+                </div>
+
+                <div class="divide-y divide-slate-100 dark:divide-slate-700/60">
+                    {% for post in group.posts %}
+                    <a href="/board/{{ group.board.bo_table }}/{{ post.wr_id }}" class="block p-5 hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition group">
+                        <div class="flex items-center justify-between gap-4">
+                            <div class="flex items-center gap-4 min-w-0">
+                                {% if post.wr_1 %}
+                                <img src="{{ post.wr_1 }}" alt="thumb" class="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0">
+                                {% elif post.attached_files %}
+                                <div class="w-14 h-14 rounded-xl bg-indigo-50 dark:bg-slate-700 flex flex-col items-center justify-center text-indigo-600 dark:text-indigo-300 border border-indigo-100 dark:border-slate-600 shrink-0">
+                                    <span class="text-lg">📎</span>
+                                    <span class="text-[10px] font-bold">파일 {{ post.attached_files|length }}</span>
+                                </div>
+                                {% endif %}
+                                <div class="space-y-1 min-w-0">
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">#{{ post.wr_id }}</span>
+                                        <h3 class="text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 transition truncate">
+                                            {{ post.wr_subject }}
+                                        </h3>
+                                        {% if post.attached_files %}
+                                        <span class="text-xs px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-medium">
+                                            💾 {{ post.attached_files[0] }}
+                                        </span>
+                                        {% endif %}
+                                        {% if post.wr_comment > 0 %}
+                                        <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">[{{ post.wr_comment }}]</span>
+                                        {% endif %}
+                                    </div>
+                                    <p class="text-sm text-slate-500 dark:text-slate-400 line-clamp-1">{{ post.wr_content | strip_html }}</p>
+                                </div>
+                            </div>
+                            <div class="text-right shrink-0 space-y-1">
+                                <div class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ post.wr_name }}</div>
+                                <div class="text-xs text-slate-400">조회 {{ post.wr_hit }} · {{ post.wr_datetime.strftime('%Y-%m-%d') if post.wr_datetime else '' }}</div>
+                            </div>
+                        </div>
+                    </a>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="bg-white dark:bg-slate-800 rounded-2xl p-12 text-center border border-slate-200 dark:border-slate-700 space-y-2">
+            <p class="text-base font-bold text-slate-700 dark:text-slate-200">'{{ q }}'에 대한 검색 결과가 없습니다.</p>
+            <p class="text-xs text-slate-400">다른 검색어를 입력하시거나 철자를 확인해 주세요.</p>
+        </div>
+        {% endif %}
+    {% endif %}
+</div>
+{% endblock %}

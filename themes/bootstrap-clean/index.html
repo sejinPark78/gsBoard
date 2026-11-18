@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<!-- Bootstrap 5 스타일 점보트론 배너 -->
+<div class="p-4 p-md-5 mb-4 rounded-4 bg-white border shadow-sm">
+    <div class="col-lg-9 px-0">
+        <span class="badge bg-primary mb-2">Bootstrap 5.3 Official Theme</span>
+        <h1 class="display-6 fw-bold text-dark">{{ config.cf_title if config else 'GS-Board 포털' }}</h1>
+        <p class="lead my-3 text-secondary" style="font-size: 1rem;">
+            이 화면은 <code>themes/bootstrap-clean/</code> 폴더에서 렌더링되는 부트스트랩 5 기반 테마입니다. 관리자 메뉴에서 언제든 기본 테마(<code>gs-modern</code>)로 즉시 전환할 수 있습니다.
+        </p>
+        <form action="/search" method="get" class="d-flex gap-2 mt-3" style="max-width: 480px;">
+            <input type="text" name="q" class="form-control" placeholder="통합 검색어를 입력하세요...">
+            <button type="submit" class="btn btn-primary px-4 shrink-0">검색</button>
+        </form>
+    </div>
+</div>
+
+<!-- Bootstrap 5 카드 그리드로 구성된 게시판 최신글 -->
+<div class="row g-4">
+    {% for widget in board_widgets %}
+    <div class="col-12 col-md-6">
+        <div class="card h-100 shadow-sm border-0 rounded-4">
+            <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center rounded-top-4">
+                <a href="/board/{{ widget.board.bo_table }}" class="fw-bold text-dark text-decoration-none fs-6">
+                    📌 {{ widget.board.bo_subject }}
+                </a>
+                <a href="/board/{{ widget.board.bo_table }}" class="btn btn-sm btn-light text-secondary">더보기 →</a>
+            </div>
+            <ul class="list-group list-group-flush">
+                {% for post in widget.posts %}
+                <li class="list-group-item py-2.5 d-flex justify-content-between align-items-center">
+                    <a href="/board/{{ widget.board.bo_table }}/{{ post.wr_id }}" class="text-decoration-none text-dark text-truncate me-2">
+                        {{ post.wr_subject }}
+                        {% if post.wr_comment > 0 %}
+                        <span class="badge bg-primary rounded-pill ms-1">{{ post.wr_comment }}</span>
+                        {% endif %}
+                    </a>
+                    <small class="text-muted shrink-0">{{ post.wr_datetime.strftime('%m-%d') if post.wr_datetime else '' }}</small>
+                </li>
+                {% else %}
+                <li class="list-group-item text-center text-muted py-4 small">등록된 게시글이 없습니다.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

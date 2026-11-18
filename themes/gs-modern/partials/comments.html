@@ -1,0 +1,40 @@
+<div id="comment-section" class="space-y-4">
+    <h3 class="font-bold text-base flex items-center gap-2">
+        <span>💬 댓글</span>
+        <span class="px-2 py-0.5 text-xs rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">{{ comments|length }}</span>
+    </h3>
+
+    <div class="space-y-3">
+        {% for c in comments %}
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-700/50 flex items-start justify-between gap-3">
+            <div class="space-y-1 min-w-0 flex-1">
+                <div class="flex items-center gap-2 text-xs text-slate-400">
+                    <strong class="text-slate-700 dark:text-slate-200">{{ c.wr_name }}</strong>
+                    <span>{{ c.wr_datetime.strftime('%Y-%m-%d %H:%M') if c.wr_datetime else '' }}</span>
+                </div>
+                <p class="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line break-words">{{ c.wr_content }}</p>
+            </div>
+            {% if request.session.get('mb_level', 0) >= 7 or (request.session.get('mb_id') and request.session.get('mb_id') == c.mb_id) %}
+            <button hx-post="/board/{{ board.bo_table }}/{{ post.wr_id }}/comment/{{ c.wr_id }}/delete"
+                    hx-target="#comment-section"
+                    hx-swap="outerHTML"
+                    hx-confirm="이 댓글을 삭제하시겠습니까?"
+                    class="text-xs text-rose-500 hover:underline shrink-0 cursor-pointer">
+                삭제
+            </button>
+            {% endif %}
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-400 py-2">첫 번째 댓글을 남겨보세요.</p>
+        {% endfor %}
+    </div>
+
+    <form hx-post="/board/{{ board.bo_table }}/{{ post.wr_id }}/comment"
+          hx-target="#comment-section"
+          hx-swap="outerHTML"
+          class="flex gap-2 pt-2">
+        <input type="text" name="wr_name" value="{{ request.session.get('mb_nick', '세진') }}" required class="w-24 sm:w-28 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm">
+        <input type="text" name="wr_content" placeholder="댓글을 입력하세요... (새로고침 없이 즉시 등록됩니다)" required class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shrink-0 cursor-pointer shadow-sm">등록</button>
+    </form>
+</div>

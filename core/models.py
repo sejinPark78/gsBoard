@@ -299,3 +299,35 @@ class BoardFile(Base):
     bf_height: Mapped[int] = mapped_column(Integer, default=0)
     bf_type: Mapped[int] = mapped_column(Integer, default=0)
     bf_datetime: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+
+# 9. 사용자 정의 메뉴 테이블 (gs_menu - 1차/2차 계층형 메뉴)
+class Menu(Base):
+    __tablename__ = f"{PREFIX}menu"
+
+    me_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    me_code: Mapped[str] = mapped_column(String(255), index=True, default="")
+    me_name: Mapped[str] = mapped_column(String(255), default="")
+    me_link: Mapped[str] = mapped_column(String(255), default="")
+    me_target: Mapped[str] = mapped_column(String(255), default="self")
+    me_order: Mapped[int] = mapped_column(Integer, default=0)
+    me_use: Mapped[int] = mapped_column(Integer, default=1)
+    me_mobile_use: Mapped[int] = mapped_column(Integer, default=1)
+
+
+# 10. 정적 페이지 내용관리 테이블 (gs_content - 교회소개, 찾아오시는 길 등)
+class Content(Base):
+    __tablename__ = f"{PREFIX}content"
+
+    co_id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    co_html: Mapped[int] = mapped_column(Integer, default=1)
+    co_subject: Mapped[str] = mapped_column(String(255), default="")
+    co_content: Mapped[str] = mapped_column(Text, default="")
+    co_seo_title: Mapped[str] = mapped_column(String(255), default="")
+    co_mobile_content: Mapped[str] = mapped_column(Text, default="")
+    co_skin: Mapped[str] = mapped_column(String(255), default="basic")
+    co_mobile_skin: Mapped[str] = mapped_column(String(255), default="basic")
+    co_tag_filter_use: Mapped[int] = mapped_column(Integer, default=0)
+    co_hit: Mapped[int] = mapped_column(Integer, default=0)
+    co_include_head: Mapped[str] = mapped_column(String(255), default="")
+    co_include_tail: Mapped[str] = mapped_column(String(255), default="")

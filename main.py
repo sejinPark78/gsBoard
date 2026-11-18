@@ -1,3 +1,5 @@
+from core.models import Menu, Content
+from core.theme import render_themed_template
 import os
 import re
 import sys
@@ -82,6 +84,16 @@ async def ip_intercept_middleware(request: Request, call_next):
             if cfg and cfg.cf_intercept_ip and client_ip and is_ip_blocked(client_ip, cfg.cf_intercept_ip):
                 return PlainTextResponse("접근이 차단된 IP입니다. (Blocked by GS-Board Security)", status_code=403)
             request.state.site_title = cfg.cf_title if (cfg and cfg.cf_title) else "비봉중앙교회"
+            # 로그인된 회원의 최신 등급(mb_level) 및 닉네임을 DB에서 실시간 동기화 (재로그인 불필요)
+            sess_mb_id = request.session.get("mb_id")
+            if sess_mb_id:
+                cur_mem = await session.scalar(select(Member).where(Member.mb_id == sess_mb_id))
+                if cur_mem:
+                    request.session["mb_level"] = min(7, max(1, int(cur_mem.mb_level or 2)))
+                    request.session["mb_nick"] = cur_mem.mb_nick
+
+            request.state.active_theme = cfg.cf_theme if (cfg and cfg.cf_theme) else "gs-modern"
+            request.state.active_theme = cfg.cf_theme if (cfg and cfg.cf_theme) else "gs-modern"
 
             groups = (await session.scalars(select(BoardGroup).order_by(BoardGroup.gr_order.asc(), BoardGroup.gr_id.asc()))).all()
             boards = (await session.scalars(select(Board).order_by(Board.bo_order.asc(), Board.bo_table.asc()))).all()
@@ -95,6 +107,15 @@ async def ip_intercept_middleware(request: Request, call_next):
             if other_boards:
                 nav_groups.append({"gr_id": "etc", "gr_subject": "기타게시판", "boards": other_boards})
             request.state.nav_groups = nav_groups
+
+            # gs_menu 테이블에서 1차(2자리 코드)/2차(4자리 코드) 계층형 메뉴 트리 로드
+            all_menus = (await session.scalars(select(Menu).where(Menu.me_use == 1).order_by(Menu.me_order.asc(), Menu.me_code.asc()))).all()
+            top_menus = [m for m in all_menus if len(m.me_code) == 2]
+            nav_menus = []
+            for tm in top_menus:
+                subs = [sm for sm in all_menus if len(sm.me_code) == 4 and sm.me_code.startswith(tm.me_code)]
+                nav_menus.append({"me_id": tm.me_id, "me_code": tm.me_code, "me_name": tm.me_name, "me_link": tm.me_link, "me_target": tm.me_target, "children": subs})
+            request.state.nav_menus = nav_menus
     return await call_next(request)
 
 
@@ -142,10 +163,20 @@ async def portal_home(request: Request, db: AsyncSession = Depends(get_async_db)
                 if bf and not bf.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp')):
                     bf = None
                 p.wr_1 = f"/data/file/{b.bo_table}/{bf}" if bf else extract_thumbnail_from_post(p)
-            if p.wr_1 and len(gallery_posts) < 8:
-                gallery_posts.append({"bo_table": b.bo_table, "bo_subject": b.bo_subject, "post": p})
+            gallery_posts.append({"bo_table": b.bo_table, "bo_subject": b.bo_subject, "post": p})
 
         board_widgets.append({"board": b, "posts": posts})
+
+    # 전체 게시판의 최신글을 작성일시(wr_datetime) 기준 최신순으로 정렬 (이미지가 있는 최신글 우선, 그 다음 일반 최신글)
+    from datetime import datetime
+    gallery_posts.sort(
+        key=lambda x: (
+            1 if getattr(x["post"], "wr_1", "") else 0,
+            getattr(x["post"], "wr_datetime", None) or datetime.min,
+            getattr(x["post"], "wr_id", 0),
+        ),
+        reverse=True,
+    )
 
     pop_stmt = (
         select(Popular.pp_word, func.count(Popular.pp_id).label("cnt"))
@@ -155,9 +186,9 @@ async def portal_home(request: Request, db: AsyncSession = Depends(get_async_db)
     )
     popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
 
-    return templates.TemplateResponse(
-        request=request,
-        name="index.html",
+    return render_themed_template(
+        request,
+        "index.html",
         context={
             "config": config,
             "board_widgets": board_widgets,
@@ -272,9 +303,9 @@ async def global_search(
     )
     popular_keywords = [row[0] for row in (await db.execute(pop_stmt)).all()]
 
-    return templates.TemplateResponse(
-        request=request,
-        name="search.html",
+    return render_themed_template(
+        request,
+        "search.html",
         context={
             "config": config,
             "q": clean_q,
@@ -285,3 +316,53 @@ async def global_search(
             "title": f"'{clean_q}' 통합검색 결과 - {config.cf_title if config else 'GS-Board'}" if clean_q else "통합검색 - GS-Board",
         },
     )
+
+
+@app.get("/bbs/content/{co_id}")
+async def legacy_content_redirect(co_id: str):
+    """기존 그누보드6 주소(/bbs/content/...) 접속 시 /content/... 로 자동 연결"""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/content/{co_id}", status_code=301)
+
+
+@app.get("/content/{co_id}", response_class=HTMLResponse)
+async def view_static_content(
+    request: Request,
+    co_id: str,
+    edit: int = 0,
+    db: AsyncSession = Depends(get_async_db),
+):
+    """정적 페이지(교회소개, 인사말, 예배안내, 찾아오시는 길 등) 렌더링"""
+    from fastapi import HTTPException
+    content = await db.scalar(select(Content).where(Content.co_id == co_id))
+    if not content:
+        raise HTTPException(status_code=404, detail="존재하지 않는 페이지입니다.")
+    content.co_hit = (content.co_hit or 0) + 1
+    await db.commit()
+    return render_themed_template(
+        request,
+        "content_view.html",
+        {
+            "title": f"{content.co_subject} - {getattr(request.state, 'site_title', 'GS-Board')}",
+            "content": content,
+            "edit_mode": bool(edit),
+        },
+    )
+
+
+@app.post("/content/{co_id}/edit")
+async def edit_static_content(
+    request: Request,
+    co_id: str,
+    db: AsyncSession = Depends(get_async_db),
+):
+    from fastapi.responses import RedirectResponse
+    if request.session.get("mb_level", 1) < 7:
+        return RedirectResponse(url="/login", status_code=303)
+    form = await request.form()
+    content = await db.scalar(select(Content).where(Content.co_id == co_id))
+    if content:
+        content.co_subject = str(form.get("co_subject", content.co_subject)).strip()
+        content.co_content = str(form.get("co_content", content.co_content))
+        await db.commit()
+    return RedirectResponse(url=f"/content/{co_id}", status_code=303)

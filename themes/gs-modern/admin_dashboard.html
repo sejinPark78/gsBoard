@@ -1,0 +1,392 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-8">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <span class="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">GS-Board Control Center (7-Level System)</span>
+            <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">⚙️ 최고관리자 대시보드</h1>
+        </div>
+        <div class="flex items-center gap-3">
+            {% if saved %}
+            <span class="px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400 text-xs font-bold border border-emerald-200 dark:border-emerald-800">
+                ✅ 변경사항이 성공적으로 저장되었습니다!
+            </span>
+            {% endif %}
+            <a href="/" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold hover:bg-slate-200 transition">← 포털 메인으로</a>
+        </div>
+    </div>
+
+    <!-- 7단계 권한 안내 배너 -->
+    <div class="p-4 rounded-2xl bg-indigo-50/70 dark:bg-slate-800/80 border border-indigo-100 dark:border-slate-700 flex flex-wrap items-center gap-2 text-xs">
+        <span class="font-extrabold text-indigo-700 dark:text-indigo-300 mr-1">🎖️ 7단계 회원 등급 기준:</span>
+        {% for lv, label in level_names.items() %}
+        <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-300">
+            {{ label }}
+        </span>
+        {% endfor %}
+    </div>
+
+    
+    <!-- 0. 그누보드6 스타일 메뉴설정 (1차 대메뉴 / 2차 하위메뉴 관리) & 정적 페이지(내용관리) -->
+    <section id="menu-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <form action="/admin/menus/bulk-update" method="post">
+            <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>🧭 메뉴설정 (상단 & 좌측 사이드바 메뉴 트리)</span>
+                        <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">{{ menus|length }}개</span>
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-1">
+                        주의! 메뉴 수정 후 반드시 우측의 <strong>[💾 메뉴설정 일괄 저장]</strong> 버튼을 누르셔야 반영됩니다.
+                    </p>
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold shadow-md transition cursor-pointer shrink-0">
+                    💾 메뉴설정 일괄 저장
+                </button>
+            </div>
+
+            <div class="overflow-x-auto max-h-[460px]">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead class="sticky top-0 z-10">
+                        <tr class="bg-slate-800 text-white uppercase tracking-wider">
+                            <th class="py-3 px-4 font-semibold w-48">메뉴 이름</th>
+                            <th class="py-3 px-4 font-semibold">링크 주소 (정적페이지: /content/ID, 게시판: /board/ID)</th>
+                            <th class="py-3 px-2 font-semibold text-center w-24">새창</th>
+                            <th class="py-3 px-2 font-semibold text-center w-20">순서</th>
+                            <th class="py-3 px-2 font-semibold text-center w-24">사용여부</th>
+                            <th class="py-3 px-3 font-semibold text-center w-20">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        {% for m in menus %}
+                        {% set is_sub = (m.me_code|length > 2) %}
+                        <tr class="{% if not is_sub %}bg-indigo-50/40 dark:bg-slate-700/50 font-bold{% else %}hover:bg-slate-50/80 dark:hover:bg-slate-700/30{% endif %} transition">
+                            <td class="py-2 px-4">
+                                <div class="flex items-center gap-1.5 {% if is_sub %}pl-5{% endif %}">
+                                    {% if is_sub %}<span class="text-slate-400 font-bold">↳</span>{% endif %}
+                                    <input type="text" name="me_name_{{ m.me_id }}" value="{{ m.me_name }}" required
+                                           class="w-full px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 {% if not is_sub %}font-extrabold text-indigo-700 dark:text-indigo-300{% endif %}">
+                                </div>
+                            </td>
+                            <td class="py-2 px-4">
+                                <input type="text" name="me_link_{{ m.me_id }}" value="{{ m.me_link }}" required
+                                       class="w-full px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs">
+                            </td>
+                            <td class="py-2 px-2 text-center">
+                                <select name="me_target_{{ m.me_id }}" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                                    <option value="self" {% if m.me_target != 'blank' %}selected{% endif %}>사용안함</option>
+                                    <option value="blank" {% if m.me_target == 'blank' %}selected{% endif %}>새창</option>
+                                </select>
+                            </td>
+                            <td class="py-2 px-2 text-center">
+                                <input type="number" name="me_order_{{ m.me_id }}" value="{{ m.me_order }}"
+                                       class="w-14 px-2 py-1 text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold">
+                            </td>
+                            <td class="py-2 px-2 text-center">
+                                <select name="me_use_{{ m.me_id }}" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                                    <option value="1" {% if m.me_use == 1 %}selected{% endif %}>사용함</option>
+                                    <option value="0" {% if m.me_use == 0 %}selected{% endif %}>미사용</option>
+                                </select>
+                            </td>
+                            <td class="py-2 px-3 text-center">
+                                <button type="submit" formaction="/admin/menus/{{ m.me_id }}/delete"
+                                        onclick="return confirm('이 메뉴를 삭제하시겠습니까?');"
+                                        class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 hover:bg-rose-600 hover:text-white font-semibold transition cursor-pointer">
+                                    삭제
+                                </button>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </form>
+
+        <!-- 새 메뉴 추가 폼 -->
+        <div class="p-4 bg-slate-50/70 dark:bg-slate-900/50 border-t border-slate-200/80 dark:border-slate-700/80">
+            <form action="/admin/menus/create" method="post" class="flex flex-wrap items-center gap-2.5">
+                <span class="text-xs font-bold text-slate-600 dark:text-slate-300">➕ 메뉴 추가:</span>
+                <select name="parent_code" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+                    <option value="">[1차 대메뉴로 생성]</option>
+                    {% for m in menus if m.me_code|length == 2 %}
+                    <option value="{{ m.me_code }}">↳ '{{ m.me_name }}'의 하위메뉴로 추가</option>
+                    {% endfor %}
+                </select>
+                <input type="text" name="me_name" placeholder="메뉴명 (예: 청년부소개)" required class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs w-36">
+                <input type="text" name="me_link" placeholder="링크 (예: /content/youth 또는 /board/free)" value="#" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs w-64 font-mono">
+                <input type="number" name="me_order" value="5" class="px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs w-16 text-center">
+                <button type="submit" class="px-4 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition cursor-pointer">메뉴 추가</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- 0-2. 정적 페이지 내용관리 (gs_content: 교회소개, 인사말, 예배안내, 찾아오시는 길 등) -->
+    <section id="content-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>📄 내용관리 (정적 안내 페이지)</span>
+                    <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400">{{ contents|length }}개</span>
+                </h2>
+                <p class="text-xs text-slate-400 mt-1">
+                    교회소개, 인사말, 예배안내, 찾아오시는 길 등 고정 안내 페이지를 생성하고 편집합니다.
+                </p>
+            </div>
+            <form action="/admin/contents/create" method="post" class="flex flex-wrap items-center gap-2">
+                <input type="text" name="co_id" placeholder="영문 ID (예: history)" required class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-36 font-mono">
+                <input type="text" name="co_subject" placeholder="페이지 제목 (예: 교회연혁)" required class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-40">
+                <button type="submit" class="px-4 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition cursor-pointer">➕ 새 페이지 만들기</button>
+            </form>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-6">
+            {% for c in contents %}
+            <div class="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <div class="text-[11px] font-mono font-bold text-indigo-600 dark:text-indigo-400">/content/{{ c.co_id }}</div>
+                    <div class="font-bold text-sm text-slate-900 dark:text-white truncate">{{ c.co_subject }}</div>
+                    <div class="text-[11px] text-slate-400">조회 {{ c.co_hit }}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <a href="/content/{{ c.co_id }}" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:border-indigo-500 transition">보기</a>
+                    <a href="/content/{{ c.co_id }}?edit=1" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition">✏️ 편집</a>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <!-- 1. 게시판 관리 & 출력순서 & 읽기/쓰기 권한(Lv.1~7) 일괄 설정 -->
+    <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <form action="/admin/boards/bulk-update" method="post">
+            <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>📋 게시판 관리 (출력순서 · 스킨 · Lv.1~7 권한)</span>
+                        <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">{{ boards|length }}개</span>
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-1">
+                        출력순서(1, 2, 3...)와 각 게시판의 <strong>목록 / 읽기 / 쓰기 / 댓글 최소 등급(Lv.1~7)</strong>을 한 번에 설정합니다.
+                    </p>
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md shadow-indigo-500/20 transition cursor-pointer shrink-0">
+                    💾 게시판 설정 일괄 저장
+                </button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-800 text-white uppercase tracking-wider">
+                            <th class="py-3 px-3 font-semibold text-center w-16">순서</th>
+                            <th class="py-3 px-3 font-semibold">그룹</th>
+                            <th class="py-3 px-3 font-semibold">TABLE</th>
+                            <th class="py-3 px-3 font-semibold">스킨</th>
+                            <th class="py-3 px-3 font-semibold">게시판 제목</th>
+                            <th class="py-3 px-2 font-semibold text-center">목록Lv</th>
+                            <th class="py-3 px-2 font-semibold text-center">읽기Lv</th>
+                            <th class="py-3 px-2 font-semibold text-center">쓰기Lv</th>
+                            <th class="py-3 px-2 font-semibold text-center">댓글Lv</th>
+                            <th class="py-3 px-2 font-semibold text-center">검색</th>
+                            <th class="py-3 px-3 font-semibold text-center">이동</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        {% for b in boards %}
+                        <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition">
+                            <td class="py-2.5 px-3 text-center">
+                                <input type="number" name="bo_order_{{ b.bo_table }}" value="{{ b.bo_order }}"
+                                       class="w-14 px-2 py-1 text-center font-bold text-indigo-600 dark:text-indigo-400 rounded-lg border border-slate-300 dark:border-slate-600 bg-indigo-50/40 dark:bg-slate-900">
+                            </td>
+                            <td class="py-2.5 px-3">
+                                <input type="text" name="gr_id_{{ b.bo_table }}" value="{{ b.gr_id }}"
+                                       class="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                            </td>
+                            <td class="py-2.5 px-3 font-mono font-semibold text-slate-700 dark:text-slate-300">{{ b.bo_table }}</td>
+                            <td class="py-2.5 px-3">
+                                <select name="bo_skin_{{ b.bo_table }}" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                                    <option value="basic" {% if b.bo_skin == 'basic' %}selected{% endif %}>basic</option>
+                                    <option value="gallery" {% if b.bo_skin == 'gallery' %}selected{% endif %}>gallery</option>
+                                </select>
+                            </td>
+                            <td class="py-2.5 px-3">
+                                <input type="text" name="bo_subject_{{ b.bo_table }}" value="{{ b.bo_subject }}" required
+                                       class="w-full min-w-[130px] px-2.5 py-1 font-semibold text-slate-900 dark:text-white rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                            </td>
+                            <!-- 목록/읽기/쓰기/댓글 레벨 (1~7) -->
+                            {% for field, cur_lv in [('bo_list_level', b.bo_list_level), ('bo_read_level', b.bo_read_level), ('bo_write_level', b.bo_write_level), ('bo_comment_level', b.bo_comment_level)] %}
+                            <td class="py-2.5 px-1.5 text-center">
+                                <select name="{{ field }}_{{ b.bo_table }}" class="px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold {% if cur_lv >= 6 %}text-rose-600{% elif cur_lv >= 2 %}text-indigo-600{% else %}text-slate-600{% endif %}">
+                                    {% for lv in range(1, 8) %}
+                                    <option value="{{ lv }}" {% if cur_lv == lv %}selected{% endif %}>Lv.{{ lv }}</option>
+                                    {% endfor %}
+                                </select>
+                            </td>
+                            {% endfor %}
+                            <td class="py-2.5 px-2 text-center">
+                                <input type="checkbox" name="bo_use_search_{{ b.bo_table }}" value="1" {% if b.bo_use_search %}checked{% endif %} class="w-4 h-4 rounded text-indigo-600 cursor-pointer">
+                            </td>
+                            <td class="py-2.5 px-3 text-center">
+                                <a href="/board/{{ b.bo_table }}" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-indigo-600 hover:text-white font-semibold transition inline-block">보기</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </form>
+
+        <div class="p-4 bg-slate-50/70 dark:bg-slate-900/50 border-t border-slate-200/80 dark:border-slate-700/80">
+            <form action="/admin/board/create" method="post" class="flex flex-wrap items-center gap-3">
+                <span class="text-xs font-bold text-slate-600 dark:text-slate-300">➕ 새 게시판 추가:</span>
+                <input type="text" name="bo_table" placeholder="영문 ID (예: news)" required class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs w-40">
+                <input type="text" name="bo_subject" placeholder="게시판 제목 (예: 교회소식)" required class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs w-44">
+                <input type="number" name="bo_order" value="12" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs w-20 text-center">
+                <button type="submit" class="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-bold hover:opacity-90 transition cursor-pointer">생성</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- 2. 회원 관리 및 7단계 등급(Lv.1~7) 일괄 제어 -->
+    <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <form action="/admin/members/bulk-update" method="post">
+            <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>👥 회원 관리 및 등급(Lv.1~7) 설정</span>
+                        <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400">총 {{ member_count }}명</span>
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-1">
+                        교인 및 가입자의 등급(Lv.1~7), 닉네임, 포인트, 이메일 인증 승인을 일괄 관리합니다.
+                    </p>
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-md shadow-emerald-500/20 transition cursor-pointer shrink-0">
+                    💾 회원 등급 및 정보 일괄 저장
+                </button>
+            </div>
+
+            <div class="overflow-x-auto max-h-[420px]">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead class="sticky top-0 z-10">
+                        <tr class="bg-slate-800 text-white uppercase tracking-wider">
+                            <th class="py-3 px-4 font-semibold">아이디 (ID)</th>
+                            <th class="py-3 px-4 font-semibold">이름 / 닉네임</th>
+                            <th class="py-3 px-4 font-semibold">이메일</th>
+                            <th class="py-3 px-4 font-semibold">회원 등급 (Lv.1~7)</th>
+                            <th class="py-3 px-4 font-semibold text-center">포인트</th>
+                            <th class="py-3 px-4 font-semibold text-center">이메일 인증</th>
+                            <th class="py-3 px-4 font-semibold text-center">가입일</th>
+                            <th class="py-3 px-4 font-semibold text-center">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        {% for m in members %}
+                        <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-700/40 transition">
+                            <td class="py-2.5 px-4 font-mono font-bold text-slate-800 dark:text-slate-200">{{ m.mb_id }}</td>
+                            <td class="py-2.5 px-4">
+                                <input type="text" name="mb_nick_{{ m.mb_no }}" value="{{ m.mb_nick }}"
+                                       class="w-32 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold">
+                            </td>
+                            <td class="py-2.5 px-4 text-slate-500">{{ m.mb_email }}</td>
+                            <td class="py-2.5 px-4">
+                                <select name="mb_level_{{ m.mb_no }}" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold {% if m.mb_level >= 7 %}text-rose-600{% elif m.mb_level >= 5 %}text-indigo-600{% else %}text-slate-700 dark:text-slate-200{% endif %}">
+                                    {% for lv, label in level_names.items() %}
+                                    <option value="{{ lv }}" {% if m.mb_level == lv or (lv == 7 and m.mb_level >= 7) %}selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </td>
+                            <td class="py-2.5 px-4 text-center">
+                                <input type="number" name="mb_point_{{ m.mb_no }}" value="{{ m.mb_point }}"
+                                       class="w-20 px-2 py-1 text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                            </td>
+                            <td class="py-2.5 px-4 text-center">
+                                {% if m.mb_email_certify or not m.mb_email_certify2 %}
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 font-bold">✅ 인증됨</span>
+                                {% else %}
+                                <label class="inline-flex items-center gap-1 text-amber-600 font-bold cursor-pointer">
+                                    <input type="checkbox" name="mb_certify_{{ m.mb_no }}" value="1" class="rounded text-emerald-600">
+                                    <span>수동승인</span>
+                                </label>
+                                {% endif %}
+                            </td>
+                            <td class="py-2.5 px-4 text-center text-slate-400">
+                                {{ m.mb_datetime.strftime('%Y-%m-%d') if m.mb_datetime else '' }}
+                            </td>
+                            <td class="py-2.5 px-4 text-center">
+                                {% if m.mb_id != request.session.get('mb_id') and m.mb_level < 7 %}
+                                <button type="submit" formaction="/admin/members/{{ m.mb_no }}/delete"
+                                        onclick="return confirm('정말 {{ m.mb_nick }}({{ m.mb_id }}) 회원을 삭제하시겠습니까?');"
+                                        class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 hover:bg-rose-600 hover:text-white font-semibold transition cursor-pointer">
+                                    삭제
+                                </button>
+                                {% else %}
+                                <span class="text-slate-400 font-semibold">보호됨</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </form>
+    </section>
+
+    <!-- 3. 기본 환경설정 & 인기검색어 관리 -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6">
+            <h2 class="text-lg font-bold mb-4">🛡️ 사이트 기본 환경 & 스팸 IP 차단 설정</h2>
+            <form action="/admin/config/update" method="post" class="space-y-4">
+                <div>
+                    <div class="mb-4 p-3.5 rounded-xl bg-indigo-50/60 dark:bg-slate-900 border border-indigo-100 dark:border-slate-700">
+                    <label class="block text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1.5">🎨 홈페이지 디자인 테마 선택 (themes/ 폴더 자동 인식)</label>
+                    <select name="cf_theme" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-slate-800 dark:text-white">
+                        {% for th in available_themes %}
+                        <option value="{{ th }}" {% if config and config.cf_theme == th %}selected{% endif %}>
+                            {{ th }} {% if th == 'gs-modern' %}(기본 Tailwind 모던 테마){% elif th == 'bootstrap-clean' %}(Bootstrap 5.3 클래식 테마){% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <p class="text-[11px] text-slate-400 mt-1.5">※ <code>themes/새테마이름/</code> 폴더를 만들면 위 목록에 자동으로 나타나며 즉시 전환됩니다.</p>
+                </div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">사이트 포털 제목 (cf_title)</label>
+                    <input type="text" name="cf_title" value="{{ config.cf_title if config else '비봉중앙교회' }}" required
+                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-semibold">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                        접근 차단 IP (cf_intercept_ip) — <span class="text-indigo-500">엔터로 구분, '+' 와일드카드 지원</span>
+                    </label>
+                    <textarea name="cf_intercept_ip" rows="4"
+                              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono">{{ config.cf_intercept_ip if config else '' }}</textarea>
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md shadow-indigo-500/20 transition cursor-pointer">
+                    환경설정 저장
+                </button>
+            </form>
+        </section>
+
+        <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6 flex flex-col justify-between">
+            <div>
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-lg font-bold">🔥 최근 인기검색어 관리</h2>
+                    <form action="/admin/popular/clear" method="post" onsubmit="return confirm('모든 검색어 기록을 비우시겠습니까?');">
+                        <button type="submit" class="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">전체 비우기</button>
+                    </form>
+                </div>
+                <div class="flex flex-wrap gap-2 max-h-56 overflow-y-auto p-1">
+                    {% for pop in popular_words %}
+                    <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-700 text-xs">
+                        <span>{{ pop.pp_word }}</span>
+                        <span class="text-[10px] text-slate-400">({{ pop.pp_ip }})</span>
+                        <form action="/admin/popular/{{ pop.pp_id }}/delete" method="post" class="inline">
+                            <button type="submit" class="text-slate-400 hover:text-rose-500 font-bold cursor-pointer">×</button>
+                        </form>
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-slate-400">기록된 인기검색어가 없습니다.</p>
+                    {% endfor %}
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

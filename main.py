@@ -1,3 +1,4 @@
+from core.visit import track_and_get_visit_stats
 from core.models import Menu, Content
 from core.theme import render_themed_template
 import os
@@ -118,6 +119,7 @@ async def ip_intercept_middleware(request: Request, call_next):
                 subs = [sm for sm in all_menus if len(sm.me_code) == 4 and sm.me_code.startswith(tm.me_code)]
                 nav_menus.append({"me_id": tm.me_id, "me_code": tm.me_code, "me_name": tm.me_name, "me_link": tm.me_link, "me_target": tm.me_target, "children": subs})
             request.state.nav_menus = nav_menus
+            request.state.visit_stats = await track_and_get_visit_stats(request, session)
     return await call_next(request)
 
 

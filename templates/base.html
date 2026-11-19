@@ -25,6 +25,11 @@
         .dark .ql-snow .ql-picker { color: #cbd5e1; }
         .ql-snow .ql-tooltip { left: 50% !important; top: 16px !important; transform: translateX(-50%) !important; border-radius: 0.75rem !important; padding: 8px 14px !important; border: 1px solid #cbd5e1 !important; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15) !important; z-index: 100 !important; white-space: nowrap; }
         .post-content img { border-radius: 1rem; max-height: 560px; width: auto; margin: 1rem 0; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }
+        .post-content .ql-align-center { text-align: center; }
+        .post-content .ql-align-center img { margin-left: auto; margin-right: auto; display: block; }
+        .post-content .ql-align-right { text-align: right; }
+        .post-content .ql-align-right img { margin-left: auto; margin-right: 0; display: block; }
+        .post-content .ql-align-justify { text-align: justify; }
         .post-content p { margin-bottom: 0.75rem; line-height: 1.75; }
         .post-content iframe { max-width: 100%; border-radius: 1rem; margin: 1rem 0; }
         .video-container { position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden; max-width: 100%; border-radius: 1rem; margin: 1.25rem 0; background: #000; }
@@ -197,6 +202,49 @@
                         {% endif %}
                     </div>
                     {% endfor %}
+                </div>
+
+                <!-- 좌측 하단 방문자 집계 위젯 (오늘 / 어제 / 최대 / 전체) -->
+                {% set vs = request.state.visit_stats | default({'today': 0, 'yesterday': 0, 'max': 0, 'total': 0}) %}
+                <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-3">
+                    <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
+                        <span class="text-xs font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                            <span>📊 방문자 집계</span>
+                        </span>
+                        {% if request.session.get('mb_level', 0) >= 7 %}
+                        <a href="/admin" class="text-slate-400 hover:text-indigo-600 transition text-xs" title="관리자 대시보드">⚙️</a>
+                        {% endif %}
+                    </div>
+                    <dl class="space-y-2 text-xs">
+                        <div class="flex items-center justify-between">
+                            <dt class="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                <span>오늘</span>
+                            </dt>
+                            <dd class="font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">{{ "{:,}".format(vs.today) }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <dt class="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                <span class="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>
+                                <span>어제</span>
+                            </dt>
+                            <dd class="font-bold text-slate-700 dark:text-slate-200 tabular-nums">{{ "{:,}".format(vs.yesterday) }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <dt class="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                                <span>최대</span>
+                            </dt>
+                            <dd class="font-bold text-slate-700 dark:text-slate-200 tabular-nums">{{ "{:,}".format(vs.max) }}</dd>
+                        </div>
+                        <div class="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-700/70">
+                            <dt class="text-slate-600 dark:text-slate-300 font-bold flex items-center gap-1.5">
+                                <span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                                <span>전체</span>
+                            </dt>
+                            <dd class="font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums">{{ "{:,}".format(vs.total) }}</dd>
+                        </div>
+                    </dl>
                 </div>
             </aside>
 

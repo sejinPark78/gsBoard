@@ -24,7 +24,12 @@
     <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm sticky-top py-2.5">
         <div class="container" style="max-width: 1040px;">
             <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="/">
+                {% set bs_logo = request.state.logo_dark or request.state.logo_light %}
+                {% if bs_logo %}
+                <img src="{{ bs_logo }}" alt="Logo" style="width:34px; height:34px; object-fit:contain; border-radius:8px;">
+                {% else %}
                 <span class="badge bg-primary rounded-2 px-2 py-1">BS5</span>
+                {% endif %}
                 <span>{{ request.state.site_title | default('비봉중앙교회') }}</span>
             </a>
 

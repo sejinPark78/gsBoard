@@ -40,9 +40,27 @@
         <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
             <div class="flex items-center gap-5">
                 <a href="/" class="flex items-center gap-2.5 group shrink-0">
-                    <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-lg shadow-md shadow-indigo-500/20 group-hover:scale-105 transition">
+                    {% set l_light = request.state.logo_light %}
+                    {% set l_dark = request.state.logo_dark or l_light %}
+                    {% if l_light or l_dark %}
+                    <div class="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center shadow-sm border border-slate-200/70 dark:border-slate-700/70 bg-white dark:bg-slate-800 group-hover:scale-105 transition shrink-0">
+                        <img x-show="!darkMode" src="{{ l_light or l_dark }}" alt="Logo" class="w-full h-full object-contain">
+                        <img x-show="darkMode" x-cloak src="{{ l_dark }}" alt="Dark Logo" class="w-full h-full object-contain">
+                    </div>
+                    {% else %}
+                    {% set l_light = request.state.logo_light %}
+                    {% set l_dark = request.state.logo_dark or l_light %}
+                    {% if l_light or l_dark %}
+                    <div class="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center shadow-sm border border-slate-200/70 dark:border-slate-700/70 bg-white dark:bg-slate-800 group-hover:scale-105 transition shrink-0">
+                        <img x-show="!darkMode" src="{{ l_light or l_dark }}" alt="Logo" class="w-full h-full object-contain">
+                        <img x-show="darkMode" x-cloak src="{{ l_dark }}" alt="Dark Logo" class="w-full h-full object-contain">
+                    </div>
+                    {% else %}
+                    <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-lg shadow-md shadow-indigo-500/20 group-hover:scale-105 transition shrink-0">
                         GS
                     </div>
+                    {% endif %}
+                    {% endif %}
                     <span class="font-extrabold text-lg tracking-tight bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-indigo-400 dark:to-violet-400 bg-clip-text text-transparent">
                         {{ request.state.site_title | default('비봉중앙교회') }}
                     </span>

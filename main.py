@@ -84,6 +84,8 @@ async def ip_intercept_middleware(request: Request, call_next):
             if cfg and cfg.cf_intercept_ip and client_ip and is_ip_blocked(client_ip, cfg.cf_intercept_ip):
                 return PlainTextResponse("접근이 차단된 IP입니다. (Blocked by GS-Board Security)", status_code=403)
             request.state.site_title = cfg.cf_title if (cfg and cfg.cf_title) else "비봉중앙교회"
+            request.state.logo_light = getattr(cfg, "cf_logo_light", "") or ""
+            request.state.logo_dark = getattr(cfg, "cf_logo_dark", "") or ""
             # 로그인된 회원의 최신 등급(mb_level) 및 닉네임을 DB에서 실시간 동기화 (재로그인 불필요)
             sess_mb_id = request.session.get("mb_id")
             if sess_mb_id:

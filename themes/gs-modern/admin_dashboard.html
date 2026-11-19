@@ -334,7 +334,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6">
             <h2 class="text-lg font-bold mb-4">🛡️ 사이트 기본 환경 & 스팸 IP 차단 설정</h2>
-            <form action="/admin/config/update" method="post" class="space-y-4">
+            <form action="/admin/config/update" method="post" enctype="multipart/form-data" class="space-y-4">
                 <div>
                     <div class="mb-4 p-3.5 rounded-xl bg-indigo-50/60 dark:bg-slate-900 border border-indigo-100 dark:border-slate-700">
                     <label class="block text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1.5">🎨 홈페이지 디자인 테마 선택 (themes/ 폴더 자동 인식)</label>
@@ -346,6 +346,53 @@
                         {% endfor %}
                     </select>
                     <p class="text-[11px] text-slate-400 mt-1.5">※ <code>themes/새테마이름/</code> 폴더를 만들면 위 목록에 자동으로 나타나며 즉시 전환됩니다.</p>
+                </div>
+                <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <label class="block text-xs font-extrabold text-slate-800 dark:text-slate-100">🖼️ 사이트 대표 로고 설정 (낮 / 밤 배경 전용)</label>
+                        <span class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">표시: 36×36px (1:1 정사각형) · 권장: 144×144px ~ 256×256px (PNG/WebP/SVG)</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <!-- 낮(라이트 모드) 로고 -->
+                        <div class="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-slate-700">☀️ 낮 배경용 (라이트 모드)</span>
+                                {% if config and config.cf_logo_light %}
+                                <label class="inline-flex items-center gap-1 text-[11px] text-rose-500 font-semibold cursor-pointer">
+                                    <input type="checkbox" name="reset_logo_light" value="1" class="rounded"> 기본(GS) 복원
+                                </label>
+                                {% endif %}
+                            </div>
+                            <div class="flex items-center gap-3">
+                                {% if config and config.cf_logo_light %}
+                                <img src="{{ config.cf_logo_light }}" class="w-10 h-10 rounded-xl object-contain border border-slate-200 bg-slate-50 shrink-0">
+                                {% else %}
+                                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-sm shrink-0">GS</div>
+                                {% endif %}
+                                <input type="file" name="logo_light_file" accept="image/*" class="text-[11px] text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-600 hover:file:bg-indigo-100 w-full">
+                            </div>
+                        </div>
+                        <!-- 밤(다크 모드) 로고 -->
+                        <div class="p-3 rounded-xl bg-slate-800 border border-slate-700 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-slate-100">🌙 밤 배경용 (다크 모드)</span>
+                                {% if config and config.cf_logo_dark %}
+                                <label class="inline-flex items-center gap-1 text-[11px] text-rose-400 font-semibold cursor-pointer">
+                                    <input type="checkbox" name="reset_logo_dark" value="1" class="rounded"> 초기화
+                                </label>
+                                {% endif %}
+                            </div>
+                            <div class="flex items-center gap-3">
+                                {% if config and (config.cf_logo_dark or config.cf_logo_light) %}
+                                <img src="{{ config.cf_logo_dark or config.cf_logo_light }}" class="w-10 h-10 rounded-xl object-contain border border-slate-600 bg-slate-900 shrink-0">
+                                {% else %}
+                                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-sm shrink-0">GS</div>
+                                {% endif %}
+                                <input type="file" name="logo_dark_file" accept="image/*" class="text-[11px] text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-slate-700 file:text-indigo-300 hover:file:bg-slate-600 w-full">
+                            </div>
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-slate-400">※ <strong>낮 로고만 등록</strong>하시면 밤(다크) 모드에서도 자동으로 낮 로고가 표시되며, 밤 배경에 맞춰 밝은 색 로고를 따로 등록하시면 다크 모드 전환 시 자동으로 바뀝니다.</p>
                 </div>
                 <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">사이트 포털 제목 (cf_title)</label>
                     <input type="text" name="cf_title" value="{{ config.cf_title if config else '비봉중앙교회' }}" required

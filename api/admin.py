@@ -6,7 +6,7 @@ import secrets
 import smtplib
 from datetime import datetime
 from email.message import EmailMessage
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Form
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Form, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, func, delete
@@ -378,19 +378,43 @@ async def admin_update_config(
     cf_title: str = Form(...),
     cf_theme: str = Form(default="gs-modern"),
     cf_intercept_ip: str = Form(default=""),
+    logo_light_file: UploadFile = File(default=None),
+    logo_dark_file: UploadFile = File(default=None),
+    reset_logo_light: str = Form(default=""),
+    reset_logo_dark: str = Form(default=""),
     db: AsyncSession = Depends(get_async_db),
 ):
     if request.session.get("mb_level", 1) < ADMIN_LEVEL:
         return RedirectResponse(url="/login", status_code=303)
-
+    import os, time
+    os.makedirs("data/logo", exist_ok=True)
     config = await db.scalar(select(Config).limit(1))
     if config:
         config.cf_title = cf_title.strip()
         config.cf_theme = cf_theme.strip()
-        config.cf_theme = cf_theme.strip()
         config.cf_intercept_ip = cf_intercept_ip.strip()
-        await db.commit()
 
+        if reset_logo_light == "1":
+            config.cf_logo_light = ""
+        elif logo_light_file and getattr(logo_light_file, "filename", ""):
+            ext = os.path.splitext(logo_light_file.filename)[1].lower()
+            if ext in {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}:
+                fname = f"logo_light_{int(time.time())}{ext}"
+                with open(os.path.join("data/logo", fname), "wb") as out_f:
+                    out_f.write(await logo_light_file.read())
+                config.cf_logo_light = f"/data/logo/{fname}"
+
+        if reset_logo_dark == "1":
+            config.cf_logo_dark = ""
+        elif logo_dark_file and getattr(logo_dark_file, "filename", ""):
+            ext = os.path.splitext(logo_dark_file.filename)[1].lower()
+            if ext in {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}:
+                fname = f"logo_dark_{int(time.time())}{ext}"
+                with open(os.path.join("data/logo", fname), "wb") as out_f:
+                    out_f.write(await logo_dark_file.read())
+                config.cf_logo_dark = f"/data/logo/{fname}"
+
+        await db.commit()
     return RedirectResponse(url="/admin?saved=1", status_code=303)
 
 

@@ -14,6 +14,8 @@ class Config(Base):
 
     cf_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     cf_title: Mapped[str] = mapped_column(String(255), default="GS-Board")
+    cf_logo_light: Mapped[str] = mapped_column(String(255), default="")
+    cf_logo_dark: Mapped[str] = mapped_column(String(255), default="")
     cf_theme: Mapped[str] = mapped_column(String(100), default="gs-modern")
     cf_admin: Mapped[str] = mapped_column(String(100), default="admin")
     cf_admin_email: Mapped[str] = mapped_column(String(100), default="")

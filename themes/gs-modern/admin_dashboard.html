@@ -28,6 +28,85 @@
 
     
     <!-- 0. 그누보드6 스타일 메뉴설정 (1차 대메뉴 / 2차 하위메뉴 관리) & 정적 페이지(내용관리) -->
+    
+    <!-- 메인 슬라이드 배너 관리 (표어 / 행사 / 예배 안내 5.5초 자동 슬라이드) -->
+    <section id="banner-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+        <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>🖼️ 메인 히어로 슬라이드 배너 관리</span>
+                    <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">{{ banners|length }}장 등록됨</span>
+                </h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    첫 화면 최상단에 노출되는 표어·행사·안내 배너입니다. 2장 이상 등록 시 <strong>5.5초 간격으로 자동 슬라이드</strong>됩니다.
+                </p>
+            </div>
+            <div class="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                📐 <strong>권장 배너 규격:</strong> 가로 <strong>1200px × 세로 450px</strong> (또는 1600×600px, 약 <strong>16:6 와이드 비율</strong> · 자동 WebP 변환)
+            </div>
+        </div>
+
+        <div class="p-6 space-y-6">
+            <!-- 새 배너 등록 폼 -->
+            <form action="/admin/banners/add" method="post" enctype="multipart/form-data"
+                  class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div class="md:col-span-4">
+                    <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">배너 이미지 파일 (필수) *</label>
+                    <input type="file" name="banner_file" accept="image/*" required
+                           class="w-full text-xs text-slate-500 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-1">
+                </div>
+                <div class="md:col-span-3">
+                    <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">배너 제목 (선택 - 비우면 그림만 출력)</label>
+                    <input type="text" name="banner_title" placeholder="예: 2026년 교회 표어"
+                           class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                </div>
+                <div class="md:col-span-3">
+                    <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">보조 설명 또는 클릭 시 이동할 링크 (선택)</label>
+                    <div class="flex gap-1.5">
+                        <input type="text" name="banner_subtitle" placeholder="부제목 (선택)"
+                               class="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                        <input type="text" name="banner_link" placeholder="/content/worsh_notice"
+                               class="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono">
+                    </div>
+                </div>
+                <div class="md:col-span-2">
+                    <button type="submit" class="w-full py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+                        ➕ 배너 추가
+                    </button>
+                </div>
+            </form>
+
+            <!-- 등록된 배너 미리보기 및 삭제 목록 -->
+            {% if banners and banners|length > 0 %}
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {% for b in banners %}
+                <div class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-xs flex flex-col justify-between">
+                    <div class="aspect-[16/6] bg-slate-100 dark:bg-slate-800 relative overflow-hidden">
+                        <img src="{{ b.image }}" alt="{{ b.title }}" class="w-full h-full object-cover">
+                        <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px] font-bold">#{{ loop.index }}</span>
+                    </div>
+                    <div class="p-3 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{{ b.title or '(이미지 전용 배너)' }}</div>
+                            <div class="text-[11px] text-slate-400 truncate">{{ b.subtitle or b.link or '클릭 링크 없음' }}</div>
+                        </div>
+                        <form action="/admin/banners/{{ b.id }}/delete" method="post" onsubmit="return confirm('이 배너를 삭제하시겠습니까?');">
+                            <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 hover:bg-rose-600 hover:text-white text-xs font-bold transition cursor-pointer shrink-0">
+                                삭제
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                아직 등록된 메인 슬라이드 배너가 없습니다. 위 폼에서 표어나 행사 이미지를 등록해 보세요! (권장 크기: 1200×450px)
+            </div>
+            {% endif %}
+        </div>
+    </section>
+
     <section id="menu-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
         <form action="/admin/menus/bulk-update" method="post">
             <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

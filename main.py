@@ -198,6 +198,7 @@ async def portal_home(request: Request, db: AsyncSession = Depends(get_async_db)
             "board_widgets": board_widgets,
             "gallery_posts": gallery_posts[:4],
             "popular_keywords": popular_keywords,
+            "banners": __import__("json").loads(getattr(config, "cf_main_banners", None) or "[]"),
             "title": f"{config.cf_title if config else 'GS-Board'} - 포털 홈",
         },
     )

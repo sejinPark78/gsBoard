@@ -275,6 +275,7 @@ async def admin_dashboard(
             "popular_words": popular_words,
             "menus": (await db.scalars(select(Menu).order_by(func.left(Menu.me_code, 2).asc(), func.length(Menu.me_code).asc(), Menu.me_order.asc(), Menu.me_id.asc()))).all(),
             "contents": (await db.scalars(select(Content).order_by(Content.co_id.asc()))).all(),
+            "banners": __import__("json").loads(getattr(config, "cf_main_banners", None) or "[]"),
             "available_themes": get_available_themes(),
             "available_themes": get_available_themes(),
             "saved": saved,
@@ -586,3 +587,84 @@ async def admin_content_delete(
     await db.execute(delete(Content).where(Content.co_id == co_id))
     await db.commit()
     return RedirectResponse(url="/admin?saved=1#content-section", status_code=303)
+
+
+@router.post("/admin/banners/add")
+async def admin_banner_add(
+    request: Request,
+    banner_title: str = Form(default=""),
+    banner_subtitle: str = Form(default=""),
+    banner_link: str = Form(default=""),
+    banner_file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """메인 히어로 슬라이드 배너 이미지 등록 (WebP 자동 최적화 변환)"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    import os, time, json
+    from PIL import Image
+    import io
+
+    os.makedirs("data/banner", exist_ok=True)
+    config = await db.scalar(select(Config).limit(1))
+    if config and banner_file and getattr(banner_file, "filename", ""):
+        raw_bytes = await banner_file.read()
+        fname = f"banner_{int(time.time() * 1000)}.webp"
+        fpath = os.path.join("data/banner", fname)
+        try:
+            img = Image.open(io.BytesIO(raw_bytes))
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGBA")
+            else:
+                img = img.convert("RGB")
+            # 최대 가로 1600px 리사이징 후 고화질 WebP 저장
+            if img.width > 1600:
+                ratio = 1600 / float(img.width)
+                img = img.resize((1600, int(img.height * ratio)), Image.Resampling.LANCZOS)
+            img.save(fpath, "WEBP", quality=88, method=4)
+        except Exception:
+            ext = os.path.splitext(banner_file.filename)[1].lower() or ".jpg"
+            fname = f"banner_{int(time.time() * 1000)}{ext}"
+            fpath = os.path.join("data/banner", fname)
+            with open(fpath, "wb") as out_f:
+                out_f.write(raw_bytes)
+
+        banners = json.loads(getattr(config, "cf_main_banners", None) or "[]")
+        banners.append({
+            "id": str(int(time.time() * 1000)),
+            "image": f"/data/banner/{fname}",
+            "title": banner_title.strip(),
+            "subtitle": banner_subtitle.strip(),
+            "link": banner_link.strip(),
+        })
+        config.cf_main_banners = json.dumps(banners, ensure_ascii=False)
+        await db.commit()
+    return RedirectResponse(url="/admin?saved=1#banner-section", status_code=303)
+
+
+@router.post("/admin/banners/{banner_id}/delete")
+async def admin_banner_delete(
+    banner_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    import os, json
+    config = await db.scalar(select(Config).limit(1))
+    if config:
+        banners = json.loads(getattr(config, "cf_main_banners", None) or "[]")
+        new_banners = []
+        for b in banners:
+            if str(b.get("id")) == str(banner_id):
+                img_path = b.get("image", "").lstrip("/")
+                if img_path and os.path.exists(img_path):
+                    try:
+                        os.remove(img_path)
+                    except OSError:
+                        pass
+            else:
+                new_banners.append(b)
+        config.cf_main_banners = json.dumps(new_banners, ensure_ascii=False)
+        await db.commit()
+    return RedirectResponse(url="/admin?saved=1#banner-section", status_code=303)

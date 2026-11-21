@@ -212,7 +212,7 @@
                             <span>📊 방문자 집계</span>
                         </span>
                         {% if request.session.get('mb_level', 0) >= 7 %}
-                        <a href="/admin" class="text-slate-400 hover:text-indigo-600 transition text-xs" title="관리자 대시보드">⚙️</a>
+                        <a href="/admin/visits" class="text-slate-400 hover:text-indigo-600 transition text-xs" title="상세 접속자 집계 & IP 차단">⚙️</a>
                         {% endif %}
                     </div>
                     <dl class="space-y-2 text-xs">

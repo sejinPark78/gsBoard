@@ -1,6 +1,49 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="space-y-8">
+<div x-data="{ activeTab: new URLSearchParams(window.location.search).get('sec') || 'all' }" class="flex flex-col lg:flex-row gap-6 items-start">
+    <!-- 좌측 관리자 전용 사이드바 -->
+    <aside class="w-full lg:w-60 shrink-0 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden lg:sticky lg:top-22">
+        <div class="p-4 bg-slate-900 text-white">
+            <div class="text-[11px] font-bold text-indigo-400 uppercase tracking-wider">ADMINISTRATOR</div>
+            <div class="font-extrabold text-base mt-0.5">GS-Board 통합 관리</div>
+        </div>
+        <nav class="p-2 space-y-1 text-xs font-bold">
+            <button type="button" @click="activeTab = 'all'"
+                    :class="activeTab === 'all' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
+                    class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition cursor-pointer text-left">
+                <span>🏠</span><span>전체 요약 대시보드</span>
+            </button>
+            <button type="button" @click="activeTab = 'config'"
+                    :class="activeTab === 'config' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
+                    class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition cursor-pointer text-left">
+                <span>🖼️</span><span>배너 · 로고 · 환경설정</span>
+            </button>
+            <button type="button" @click="activeTab = 'menu'"
+                    :class="activeTab === 'menu' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
+                    class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition cursor-pointer text-left">
+                <span>🧭</span><span>메뉴 · 정적 페이지</span>
+            </button>
+            <button type="button" @click="activeTab = 'board'"
+                    :class="activeTab === 'board' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
+                    class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition cursor-pointer text-left">
+                <span>📋</span><span>게시판 · 그룹 관리</span>
+            </button>
+            <button type="button" @click="activeTab = 'member'"
+                    :class="activeTab === 'member' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
+                    class="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition cursor-pointer text-left">
+                <span>👥</span><span>회원 등급 · 권한 관리</span>
+            </button>
+            <div class="pt-1 mt-1 border-t border-slate-100 dark:border-slate-700">
+                <a href="/admin/visits" class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-700 hover:text-amber-600 transition">
+                    <span class="flex items-center gap-2.5"><span>🕵️</span><span>접속자 집계 · IP차단</span></span>
+                    <span class="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-extrabold">NEW</span>
+                </a>
+            </div>
+        </nav>
+    </aside>
+
+    <!-- 우측 관리 섹션 영역 -->
+    <div class="flex-1 min-w-0 w-full space-y-8">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
             <span class="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">GS-Board Control Center (7-Level System)</span>
@@ -30,7 +73,7 @@
     <!-- 0. 그누보드6 스타일 메뉴설정 (1차 대메뉴 / 2차 하위메뉴 관리) & 정적 페이지(내용관리) -->
     
     <!-- 메인 슬라이드 배너 관리 (표어 / 행사 / 예배 안내 5.5초 자동 슬라이드) -->
-    <section id="banner-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+    <section x-show="activeTab === 'all' || activeTab === 'config'" id="banner-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
         <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
                 <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -107,7 +150,7 @@
         </div>
     </section>
 
-    <section id="menu-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+    <section x-show="activeTab === 'all' || activeTab === 'menu'" id="menu-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
         <form action="/admin/menus/bulk-update" method="post">
             <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -200,7 +243,7 @@
     </section>
 
     <!-- 0-2. 정적 페이지 내용관리 (gs_content: 교회소개, 인사말, 예배안내, 찾아오시는 길 등) -->
-    <section id="content-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+    <section x-show="activeTab === 'all' || activeTab === 'menu'" id="content-section" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
         <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
                 <h2 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -235,7 +278,7 @@
     </section>
 
     <!-- 1. 게시판 관리 & 출력순서 & 읽기/쓰기 권한(Lv.1~7) 일괄 설정 -->
-    <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+    <section x-show="activeTab === 'all' || activeTab === 'board'" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
         <form action="/admin/boards/bulk-update" method="post">
             <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -326,7 +369,7 @@
     </section>
 
     <!-- 2. 회원 관리 및 7단계 등급(Lv.1~7) 일괄 제어 -->
-    <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+    <section x-show="activeTab === 'all' || activeTab === 'member'" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
         <form action="/admin/members/bulk-update" method="post">
             <div class="p-6 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -411,7 +454,7 @@
 
     <!-- 3. 기본 환경설정 & 인기검색어 관리 -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6">
+        <section x-show="activeTab === 'all' || activeTab === 'config'" class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 p-6">
             <h2 class="text-lg font-bold mb-4">🛡️ 사이트 기본 환경 & 스팸 IP 차단 설정</h2>
             <form action="/admin/config/update" method="post" enctype="multipart/form-data" class="space-y-4">
                 <div>
@@ -513,6 +556,8 @@
                 </div>
             </div>
         </section>
+    </div>
+</div>
     </div>
 </div>
 {% endblock %}

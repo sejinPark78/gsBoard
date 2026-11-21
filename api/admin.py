@@ -668,3 +668,140 @@ async def admin_banner_delete(
         config.cf_main_banners = json.dumps(new_banners, ensure_ascii=False)
         await db.commit()
     return RedirectResponse(url="/admin?saved=1#banner-section", status_code=303)
+
+
+@router.get("/admin/visits", response_class=HTMLResponse)
+async def admin_visit_list(
+    request: Request,
+    fr_date: str = "",
+    to_date: str = "",
+    q: str = "",
+    tab: str = "list",
+    page: int = 1,
+    db: AsyncSession = Depends(get_async_db),
+):
+    """그누보드6 스타일 상세 접속자 집계 (IP, 접속경로, 브라우저, OS, 기기, 기간검색 및 원클릭 IP 차단)"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+
+    from sqlalchemy import text
+    from core.visit import parse_user_agent
+
+    config = await db.scalar(select(Config).limit(1))
+    blocked_raw = (config.cf_intercept_ip if config and config.cf_intercept_ip else "")
+    blocked_ips = {line.strip() for line in blocked_raw.splitlines() if line.strip()}
+
+    where_clauses = ["1=1"]
+    params = {}
+    if fr_date:
+        where_clauses.append("vi_date >= :fr_date")
+        params["fr_date"] = fr_date
+    if to_date:
+        where_clauses.append("vi_date <= :to_date")
+        params["to_date"] = to_date
+    if q.strip():
+        where_clauses.append("(vi_ip LIKE :q OR vi_referer LIKE :q OR vi_agent LIKE :q)")
+        params["q"] = f"%{q.strip()}%"
+
+    where_sql = " AND ".join(where_clauses)
+    total_count = (await db.execute(text(f"SELECT COUNT(*) FROM gs_visit WHERE {where_sql}"), params)).scalar() or 0
+
+    per_page = 25
+    page = max(1, page)
+    total_pages = max(1, (total_count + per_page - 1) // per_page)
+    offset = (page - 1) * per_page
+
+    rows = (
+        await db.execute(
+            text(
+                f"SELECT vi_id, vi_ip, vi_date, vi_time, vi_referer, vi_agent, vi_browser, vi_os, vi_device "
+                f"FROM gs_visit WHERE {where_sql} ORDER BY vi_id DESC LIMIT :limit OFFSET :offset"
+            ),
+            {**params, "limit": per_page, "offset": offset},
+        )
+    ).mappings().all()
+
+    visits = []
+    for r in rows:
+        item = dict(r)
+        if not item.get("vi_browser") or not item.get("vi_os"):
+            br, os_name, dev = parse_user_agent(item.get("vi_agent", ""))
+            item["vi_browser"] = item.get("vi_browser") or br
+            item["vi_os"] = item.get("vi_os") or os_name
+            item["vi_device"] = item.get("vi_device") or dev
+        item["is_blocked"] = item["vi_ip"] in blocked_ips
+        visits.append(item)
+
+    # 통계 탭(브라우저/OS/기기/시간대 요약) 데이터 집계
+    stat_rows = []
+    if tab in ("browser", "os", "device", "hour"):
+        col_map = {
+            "browser": "COALESCE(NULLIF(vi_browser, ''), 'Other')",
+            "os": "COALESCE(NULLIF(vi_os, ''), 'Other')",
+            "device": "COALESCE(NULLIF(vi_device, ''), 'unknown')",
+            "hour": "LEFT(CAST(vi_time AS CHAR), 2)",
+        }
+        col_expr = col_map[tab]
+        s_res = (
+            await db.execute(
+                text(f"SELECT {col_expr} AS label, COUNT(*) AS cnt FROM gs_visit WHERE {where_sql} GROUP BY label ORDER BY cnt DESC LIMIT 30"),
+                params,
+            )
+        ).mappings().all()
+        stat_rows = [dict(s) for s in s_res]
+
+    return render_themed_template(
+        request,
+        "admin_visits.html",
+        {
+            "title": "접속자 집계 - GS-Board 관리자",
+            "config": config,
+            "visits": visits,
+            "total_count": total_count,
+            "page": page,
+            "total_pages": total_pages,
+            "fr_date": fr_date,
+            "to_date": to_date,
+            "q": q,
+            "tab": tab,
+            "stat_rows": stat_rows,
+            "blocked_ips": sorted(blocked_ips),
+        },
+    )
+
+
+@router.post("/admin/visits/block-ip")
+async def admin_visit_block_ip(
+    request: Request,
+    ip: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """접속자 목록에서 의심스러운 IP를 원클릭으로 즉시 차단(cf_intercept_ip 등록)"""
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    target_ip = ip.strip()
+    config = await db.scalar(select(Config).limit(1))
+    if config and target_ip:
+        lines = [line.strip() for line in (config.cf_intercept_ip or "").splitlines() if line.strip()]
+        if target_ip not in lines:
+            lines.append(target_ip)
+            config.cf_intercept_ip = "\n".join(lines)
+            await db.commit()
+    return RedirectResponse(url="/admin/visits?blocked=1", status_code=303)
+
+
+@router.post("/admin/visits/unblock-ip")
+async def admin_visit_unblock_ip(
+    request: Request,
+    ip: str = Form(...),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if request.session.get("mb_level", 1) < ADMIN_LEVEL:
+        return RedirectResponse(url="/login", status_code=303)
+    target_ip = ip.strip()
+    config = await db.scalar(select(Config).limit(1))
+    if config and target_ip:
+        lines = [line.strip() for line in (config.cf_intercept_ip or "").splitlines() if line.strip() and line.strip() != target_ip]
+        config.cf_intercept_ip = "\n".join(lines)
+        await db.commit()
+    return RedirectResponse(url="/admin/visits?unblocked=1", status_code=303)

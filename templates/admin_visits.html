@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex flex-col lg:flex-row gap-6 items-start">
+    <!-- 좌측 관리자 전용 사이드바 -->
+    <aside class="w-full lg:w-60 shrink-0 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-700/80 overflow-hidden lg:sticky lg:top-22">
+        <div class="p-4 bg-slate-900 text-white">
+            <div class="text-[11px] font-bold text-indigo-400 uppercase tracking-wider">ADMINISTRATOR</div>
+            <div class="font-extrabold text-base mt-0.5">GS-Board 통합 관리</div>
+        </div>
+        <nav class="p-2 space-y-1 text-xs font-bold">
+            <a href="/admin?sec=overview" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
+                <span>🏠</span><span>전체 요약 대시보드</span>
+            </a>
+            <a href="/admin?sec=config" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
+                <span>🖼️</span><span>배너 · 로고 · 환경설정</span>
+            </a>
+            <a href="/admin?sec=menu" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
+                <span>🧭</span><span>메뉴 · 정적 페이지</span>
+            </a>
+            <a href="/admin?sec=board" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
+                <span>📋</span><span>게시판 · 그룹 관리</span>
+            </a>
+            <a href="/admin?sec=member" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition">
+                <span>👥</span><span>회원 등급 · 권한 관리</span>
+            </a>
+            <div class="pt-1 mt-1 border-t border-slate-100 dark:border-slate-700">
+                <a href="/admin/visits" class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-indigo-600 text-white shadow-sm">
+                    <span class="flex items-center gap-2.5"><span>🕵️</span><span>접속자 집계 · IP차단</span></span>
+                    <span class="text-[10px] bg-white/20 px-1.5 py-0.5 rounded">LIVE</span>
+                </a>
+            </div>
+        </nav>
+    </aside>
+
+    <!-- 우측 상세 접속자 집계 본문 -->
+    <div class="flex-1 min-w-0 w-full space-y-6">
+        {% if request.query_params.get('blocked') %}
+        <div class="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold">
+            🚫 선택한 IP가 차단 목록(cf_intercept_ip)에 즉시 등록되었습니다. 해당 IP는 더 이상 사이트에 접근할 수 없습니다.
+        </div>
+        {% elif request.query_params.get('unblocked') %}
+        <div class="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+            ✅ 선택한 IP의 접근 차단이 해제되었습니다.
+        </div>
+        {% endif %}
+
+        <div class="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h1 class="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>🕵️ 상세 접속자 집계 및 보안 모니터링</span>
+                        <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">전체 {{ "{:,}".format(total_count) }}건</span>
+                    </h1>
+                    <p class="text-xs text-slate-400 mt-1">방문자 IP, 유입 경로(Referer), 브라우저, OS, 접속 기기를 실시간으로 추적하고 악성 봇/공격 IP를 원클릭으로 차단합니다.</p>
+                </div>
+                <a href="/" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-bold hover:bg-slate-200 transition self-start">← 포털 메인</a>
+            </div>
+
+            <!-- 기간별 검색 & IP/경로 검색 폼 -->
+            <form action="/admin/visits" method="get" class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2.5 text-xs">
+                <input type="hidden" name="tab" value="{{ tab }}">
+                <span class="font-bold text-slate-600 dark:text-slate-300">📅 기간별 검색:</span>
+                <input type="date" name="fr_date" value="{{ fr_date }}" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                <span class="text-slate-400">~</span>
+                <input type="date" name="to_date" value="{{ to_date }}" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                <input type="text" name="q" value="{{ q }}" placeholder="IP 주소 또는 유입 경로 검색..." class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 w-52">
+                <button type="submit" class="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-xs cursor-pointer">검색</button>
+                {% if fr_date or to_date or q %}
+                <a href="/admin/visits?tab={{ tab }}" class="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 font-semibold">초기화</a>
+                {% endif %}
+            </form>
+
+            <!-- 그누보드6 스타일 분석 탭 버튼 -->
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="/admin/visits?tab=list&fr_date={{ fr_date }}&to_date={{ to_date }}&q={{ q }}"
+                   class="px-4 py-1.5 rounded-full text-xs font-bold transition {% if tab == 'list' %}bg-amber-500 text-white shadow-xs{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200{% endif %}">
+                    접속자 목록
+                </a>
+                <a href="/admin/visits?tab=browser&fr_date={{ fr_date }}&to_date={{ to_date }}"
+                   class="px-4 py-1.5 rounded-full text-xs font-bold transition {% if tab == 'browser' %}bg-amber-500 text-white shadow-xs{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200{% endif %}">
+                    브라우저별
+                </a>
+                <a href="/admin/visits?tab=os&fr_date={{ fr_date }}&to_date={{ to_date }}"
+                   class="px-4 py-1.5 rounded-full text-xs font-bold transition {% if tab == 'os' %}bg-amber-500 text-white shadow-xs{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200{% endif %}">
+                    운영체제(OS)
+                </a>
+                <a href="/admin/visits?tab=device&fr_date={{ fr_date }}&to_date={{ to_date }}"
+                   class="px-4 py-1.5 rounded-full text-xs font-bold transition {% if tab == 'device' %}bg-amber-500 text-white shadow-xs{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200{% endif %}">
+                    접속기기
+                </a>
+                <a href="/admin/visits?tab=hour&fr_date={{ fr_date }}&to_date={{ to_date }}"
+                   class="px-4 py-1.5 rounded-full text-xs font-bold transition {% if tab == 'hour' %}bg-amber-500 text-white shadow-xs{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200{% endif %}">
+                    시간대별
+                </a>
+            </div>
+
+            {% if tab == 'list' %}
+            <!-- 상세 접속 로그 테이블 -->
+            <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-800 text-white">
+                            <th class="py-3 px-3.5 font-semibold w-36">IP 주소</th>
+                            <th class="py-3 px-3.5 font-semibold">접속 경로 (Referer)</th>
+                            <th class="py-3 px-3 font-semibold text-center w-28">브라우저</th>
+                            <th class="py-3 px-3 font-semibold text-center w-24">OS</th>
+                            <th class="py-3 px-3 font-semibold text-center w-20">접속기기</th>
+                            <th class="py-3 px-3.5 font-semibold text-center w-36">접속 일시</th>
+                            <th class="py-3 px-3 font-semibold text-center w-24">보안 조치</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        {% for v in visits %}
+                        <tr class="hover:bg-slate-50/90 dark:hover:bg-slate-700/40 transition {% if v.is_blocked %}bg-rose-50/50 dark:bg-rose-950/20{% endif %}">
+                            <td class="py-2.5 px-3.5 font-mono font-bold text-slate-800 dark:text-slate-100">
+                                {{ v.vi_ip }}
+                            </td>
+                            <td class="py-2.5 px-3.5 max-w-xs truncate text-slate-500 dark:text-slate-400" title="{{ v.vi_referer }}">
+                                {% if v.vi_referer %}
+                                <a href="{{ v.vi_referer }}" target="_blank" class="hover:text-indigo-600 hover:underline">{{ v.vi_referer }}</a>
+                                {% else %}
+                                <span class="text-slate-300 dark:text-slate-600">(직접 접속)</span>
+                                {% endif %}
+                            </td>
+                            <td class="py-2.5 px-3 text-center font-medium">{{ v.vi_browser }}</td>
+                            <td class="py-2.5 px-3 text-center text-slate-500">{{ v.vi_os }}</td>
+                            <td class="py-2.5 px-3 text-center">
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if v.vi_device == 'mobile' %}bg-emerald-50 text-emerald-600{% elif v.vi_device == 'bot' %}bg-amber-50 text-amber-600{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300{% endif %}">
+                                    {{ v.vi_device }}
+                                </span>
+                            </td>
+                            <td class="py-2.5 px-3.5 text-center font-mono text-[11px] text-slate-500">
+                                {{ v.vi_date }} {{ v.vi_time }}
+                            </td>
+                            <td class="py-2.5 px-3 text-center">
+                                {% if v.is_blocked %}
+                                <form action="/admin/visits/unblock-ip" method="post">
+                                    <input type="hidden" name="ip" value="{{ v.vi_ip }}">
+                                    <button type="submit" class="px-2 py-1 rounded-lg bg-slate-700 text-white text-[11px] font-bold hover:bg-slate-600 cursor-pointer">
+                                        차단해제
+                                    </button>
+                                </form>
+                                {% else %}
+                                <form action="/admin/visits/block-ip" method="post" onsubmit="return confirm('{{ v.vi_ip }} 주소를 즉시 접근 차단하시겠습니까?');">
+                                    <input type="hidden" name="ip" value="{{ v.vi_ip }}">
+                                    <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 hover:bg-rose-600 hover:text-white text-[11px] font-bold transition cursor-pointer">
+                                        🚫 차단
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="7" class="py-10 text-center text-slate-400">조회된 접속 기록이 없습니다.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- 페이지네이션 -->
+            {% if total_pages > 1 %}
+            <div class="flex justify-center items-center gap-1.5 pt-2">
+                {% set start_p = [1, page - 4] | max %}
+                {% set end_p = [total_pages, page + 4] | min %}
+                {% if page > 1 %}
+                <a href="/admin/visits?tab=list&page={{ page - 1 }}&fr_date={{ fr_date }}&to_date={{ to_date }}&q={{ q }}" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold">이전</a>
+                {% endif %}
+                {% for p in range(start_p, end_p + 1) %}
+                <a href="/admin/visits?tab=list&page={{ p }}&fr_date={{ fr_date }}&to_date={{ to_date }}&q={{ q }}"
+                   class="px-3 py-1.5 rounded-lg text-xs font-bold {% if p == page %}bg-slate-900 text-white dark:bg-indigo-600{% else %}bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300{% endif %}">
+                    {{ p }}
+                </a>
+                {% endfor %}
+                {% if page < total_pages %}
+                <a href="/admin/visits?tab=list&page={{ page + 1 }}&fr_date={{ fr_date }}&to_date={{ to_date }}&q={{ q }}" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold">다음</a>
+                {% endif %}
+            </div>
+            {% endif %}
+
+            {% else %}
+            <!-- 브라우저 / OS / 기기 / 시간대별 통계 차트 테이블 -->
+            <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-800 text-white">
+                            <th class="py-3 px-4 font-semibold w-16 text-center">순위</th>
+                            <th class="py-3 px-4 font-semibold w-48">항목</th>
+                            <th class="py-3 px-4 font-semibold">접속 비율 그래프</th>
+                            <th class="py-3 px-4 font-semibold text-right w-28">접속자 수</th>
+                            <th class="py-3 px-4 font-semibold text-right w-24">비율(%)</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        {% for s in stat_rows %}
+                        {% set pct = ((s.cnt / total_count * 100) if total_count > 0 else 0) | round(1) %}
+                        <tr>
+                            <td class="py-2.5 px-4 text-center font-bold text-slate-400">{{ loop.index }}</td>
+                            <td class="py-2.5 px-4 font-bold text-slate-800 dark:text-slate-100">{{ s.label }}{% if tab == 'hour' %}시{% endif %}</td>
+                            <td class="py-2.5 px-4">
+                                <div class="w-full bg-slate-100 dark:bg-slate-700 h-2.5 rounded-full overflow-hidden">
+                                    <div class="bg-indigo-600 h-full rounded-full" style="width: {{ pct }}%"></div>
+                                </div>
+                            </td>
+                            <td class="py-2.5 px-4 text-right font-extrabold tabular-nums">{{ "{:,}".format(s.cnt) }}</td>
+                            <td class="py-2.5 px-4 text-right text-slate-500 tabular-nums">{{ pct }}%</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- 현재 차단 중인 IP 목록 요약 및 즉시 해제 -->
+        {% if blocked_ips %}
+        <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm border border-rose-200/80 dark:border-rose-900/60 space-y-3">
+            <h3 class="text-sm font-extrabold text-rose-600 flex items-center gap-1.5">
+                <span>🛡️ 현재 차단 중인 악성/스팸 IP 목록 ({{ blocked_ips|length }}개)</span>
+            </h3>
+            <div class="flex flex-wrap gap-2">
+                {% for bip in blocked_ips %}
+                <form action="/admin/visits/unblock-ip" method="post" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-xs font-mono font-bold text-rose-700 dark:text-rose-300">
+                    <span>{{ bip }}</span>
+                    <input type="hidden" name="ip" value="{{ bip }}">
+                    <button type="submit" class="text-rose-500 hover:text-rose-800 font-extrabold cursor-pointer" title="차단 해제">✕</button>
+                </form>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

@@ -97,11 +97,15 @@ async def login_submit(
     mb_password: str = Form(...),
     db: AsyncSession = Depends(get_async_db),
 ):
-    member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
-    if not member or member.mb_password != hash_pw(mb_password):
-        return templates.TemplateResponse(
-            request=request,
-            name="login.html",
+    clean_mb_id = mb_id.strip()
+    clean_mb_pw = mb_password.strip()
+    print(f"🔑 [LOGIN TRY] mb_id={clean_mb_id!r}, pw_len={len(clean_mb_pw)}")
+    member = await db.scalar(select(Member).where(Member.mb_id == clean_mb_id))
+    if not member or member.mb_password != hash_pw(clean_mb_pw):
+        print(f"❌ [LOGIN FAIL] found={bool(member)}, db_pw={getattr(member, 'mb_password', None)}, input_hash={hash_pw(clean_mb_pw)}")
+        return render_themed_template(
+            request,
+            "login.html",
             context={"title": "로그인 - GS-Board", "error": "아이디 또는 비밀번호가 일치하지 않습니다.", "success": None},
         )
 

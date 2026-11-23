@@ -1,3 +1,5 @@
+from api.mypage import router as mypage_router
+from api.pastoral import router as pastoral_router
 from core.visit import track_and_get_visit_stats
 from core.models import Menu, Content
 from core.theme import render_themed_template
@@ -132,6 +134,8 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 app.include_router(board_router)
 app.include_router(admin_router)
+app.include_router(pastoral_router)
+app.include_router(mypage_router)
 
 
 @app.get("/", response_class=HTMLResponse)

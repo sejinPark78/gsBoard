@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-2xl mx-auto space-y-6">
+    <div class="bg-white dark:bg-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-6">
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
+            <div>
+                <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">MEMBER PROFILE</span>
+                <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5">👤 내 정보 및 비밀번호 수정</h1>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300 text-xs font-extrabold">
+                회원등급 Lv.{{ member.mb_level }}
+            </span>
+        </div>
+
+        {% if request.query_params.get('saved') %}
+        <div class="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+            ✅ 회원 정보가 안전하게 수정되었습니다!
+        </div>
+        {% elif request.query_params.get('err') == 'pw_mismatch' %}
+        <div class="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-600 text-xs font-bold">
+            ⚠️ 새 비밀번호와 비밀번호 확인이 일치하지 않습니다. 다시 입력해 주세요.
+        </div>
+        {% elif request.query_params.get('err') == 'pw_short' %}
+        <div class="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-600 text-xs font-bold">
+            ⚠️ 비밀번호는 최소 2자 이상 입력해 주세요.
+        </div>
+        {% endif %}
+
+        <form action="/mypage/update" method="post" class="space-y-4 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block font-bold text-slate-500 mb-1">로그인 아이디 (변경 불가)</label>
+                    <input type="text" value="{{ member.mb_id }}" disabled
+                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-slate-500 font-bold">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">닉네임 (표시 이름) *</label>
+                    <input type="text" name="mb_nick" value="{{ member.mb_nick }}" required
+                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">휴대폰 번호</label>
+                    <input type="text" name="mb_hp" value="{{ member.mb_hp or '' }}" placeholder="010-0000-0000"
+                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">이메일 주소</label>
+                    <input type="email" name="mb_email" value="{{ member.mb_email or '' }}" placeholder="example@email.com"
+                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">주소</label>
+                    <input type="text" name="mb_addr1" value="{{ member.mb_addr1 or '' }}" placeholder="주소를 입력하세요"
+                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-indigo-50/60 dark:bg-slate-900/80 border border-indigo-100 dark:border-slate-700 space-y-3">
+                <div class="font-extrabold text-indigo-700 dark:text-indigo-300">🔐 비밀번호 변경 (변경할 경우에만 입력)</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">새 비밀번호</label>
+                        <input type="text" style="-webkit-text-security: disc;" name="new_password" placeholder="새 비밀번호 입력"
+                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">새 비밀번호 확인</label>
+                        <input type="text" style="-webkit-text-security: disc;" name="new_password_confirm" placeholder="새 비밀번호 다시 입력"
+                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                    </div>
+                </div>
+                <p class="text-[11px] text-slate-500">※ 교역자 등록으로 발급된 초기 비밀번호(본인 이름)로 로그인하신 경우, 보안을 위해 새 비밀번호로 변경해 주세요.</p>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+                <a href="/" class="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 font-bold hover:bg-slate-200 transition">← 메인으로</a>
+                <button type="submit" class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold shadow-md shadow-indigo-500/20 transition cursor-pointer">
+                    💾 변경사항 저장하기
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

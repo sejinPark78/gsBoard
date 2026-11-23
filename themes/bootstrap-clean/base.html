@@ -61,7 +61,7 @@
                     {% endif %}
                     {% if request.session.get('mb_id') %}
                     <span class="text-light small d-none d-sm-inline"><strong>{{ request.session.get('mb_nick') }}</strong>님</span>
-                    <a href="/logout" class="btn btn-outline-light btn-sm">로그아웃</a>
+                    <a href="/mypage" class="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline mr-2">⚙️ 내정보</a><a href="/logout" class="btn btn-outline-light btn-sm">로그아웃</a>
                     {% else %}
                     <a href="/login" class="btn btn-outline-light btn-sm">로그인</a>
                     <a href="/register" class="btn btn-primary btn-sm">회원가입</a>

@@ -1,277 +1,374 @@
 {% extends "base.html" %}
 {% block content %}
-<div x-data="{
-        activeTab: '{{ tab }}',
-        editMemberModal: false,
-        mForm: { id: '', name: '', phone: '', addr: '', duty: '성도', duty_date: '', reg_date: '', email: '', baptism_type: '세례교인', baptism_date: '', memo: '' },
-        openNewMember() {
-            this.mForm = { id: '', name: '', phone: '', addr: '', duty: '성도', duty_date: '', reg_date: '{{ today_str }}', email: '', baptism_type: '세례교인', baptism_date: '', memo: '' };
-            this.editMemberModal = true;
-        },
-        openEditMember(m) {
-            this.mForm = {
-                id: m.cm_id, name: m.cm_name, phone: m.cm_phone, addr: m.cm_addr,
-                duty: m.cm_duty, duty_date: m.cm_duty_date, reg_date: m.cm_reg_date,
-                email: m.cm_email, baptism_type: m.cm_baptism_type, baptism_date: m.cm_baptism_date, memo: m.cm_memo
-            };
-            this.editMemberModal = true;
-        },
-        editLogModal: false,
-        lForm: { id: '', date: '{{ today_str }}', author: '{{ default_author }}', bible: '', hymn: '', content: '', memo: '' },
-        openNewLog() {
-            this.lForm = { id: '', date: '{{ today_str }}', author: '{{ default_author }}', bible: '', hymn: '', content: '', memo: '' };
-            this.editLogModal = true;
-        },
-        openEditLog(l) {
-            this.lForm = {
-                id: l.pl_id, date: l.pl_date, author: l.pl_author,
-                bible: l.pl_bible, hymn: l.pl_hymn, content: l.pl_content, memo: l.pl_memo
-            };
-            this.editLogModal = true;
-        }
-     }" class="space-y-6">
-
-    <!-- 상단 교역자 전용 헤더 배너 -->
-    <div class="rounded-3xl bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 text-white p-6 sm:p-8 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="space-y-6" x-data="{
+    activeTab: '{{ tab }}',
+    memberModalOpen: false,
+    logModalOpen: false,
+    copiedMsg: '',
+    photoPreview: '',
+    removePhoto: false,
+    mForm: {
+        cm_id: '', cm_name: '', cm_photo: '', cm_phone: '', cm_birth: '', cm_addr: '',
+        cm_duty: '성도', cm_duty_date: '', cm_reg_date: '{{ today_str }}',
+        cm_email: '', cm_baptism_type: '세례교인', cm_baptism_date: '', cm_memo: ''
+    },
+    lForm: {
+        pl_id: '', pl_date: '{{ today_str }}', pl_category: '일반심방',
+        pl_target_name: '', pl_pastor_name: '{{ request.session.get('mb_nick', '') }}',
+        pl_scripture: '', pl_content: '', pl_prayer: ''
+    },
+    openNewMember() {
+        this.photoPreview = '';
+        this.removePhoto = false;
+        this.mForm = {
+            cm_id: '', cm_name: '', cm_photo: '', cm_phone: '', cm_birth: '', cm_addr: '',
+            cm_duty: '성도', cm_duty_date: '', cm_reg_date: '{{ today_str }}',
+            cm_email: '', cm_baptism_type: '세례교인', cm_baptism_date: '', cm_memo: ''
+        };
+        this.memberModalOpen = true;
+    },
+    openEditMember(m) {
+        this.photoPreview = m.cm_photo || '';
+        this.removePhoto = false;
+        this.mForm = Object.assign({
+            cm_id: '', cm_name: '', cm_photo: '', cm_phone: '', cm_birth: '', cm_addr: '',
+            cm_duty: '성도', cm_duty_date: '', cm_reg_date: '',
+            cm_email: '', cm_baptism_type: '세례교인', cm_baptism_date: '', cm_memo: ''
+        }, m);
+        this.memberModalOpen = true;
+    },
+    onPhotoSelect(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        this.removePhoto = false;
+        const reader = new FileReader();
+        reader.onload = (ev) => { this.photoPreview = ev.target.result; };
+        reader.readAsDataURL(file);
+    },
+    copyBirthdayMsg(name, duty) {
+        const title = (duty && duty !== '성도') ? duty : '성도';
+        const msg = `[비봉중앙교회] 사랑하는 ${name} ${title}님, 생일을 진심으로 축하드립니다! 하나님께서 베푸시는 은혜와 평강이 한 해 동안 가정과 삶 위에 넘치기를 기도합니다. 🎂💐`;
+        navigator.clipboard.writeText(msg);
+        this.copiedMsg = `${name} ${title}님 생일 축하 문자가 복사되었습니다!`;
+        setTimeout(() => { this.copiedMsg = ''; }, 3500);
+    },
+    openNewLog() {
+        this.lForm = {
+            pl_id: '', pl_date: '{{ today_str }}', pl_category: '일반심방',
+            pl_target_name: '', pl_pastor_name: '{{ request.session.get('mb_nick', '') }}',
+            pl_scripture: '', pl_content: '', pl_prayer: ''
+        };
+        this.logModalOpen = true;
+    },
+    openEditLog(l) {
+        this.lForm = Object.assign({
+            pl_id: '', pl_date: '', pl_category: '일반심방',
+            pl_target_name: '', pl_pastor_name: '',
+            pl_scripture: '', pl_content: '', pl_prayer: ''
+        }, l);
+        this.logModalOpen = true;
+    }
+}">
+    <!-- 상단 헤더 카드 -->
+    <div class="bg-gradient-to-r from-indigo-700 via-blue-700 to-sky-600 rounded-3xl p-6 sm:p-7 text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-bold mb-2">
-                <span>🔒 교역자(Lv.6+) 전용 비공개 공간</span>
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-xs font-bold mb-2">
+                🔒 교역자(Lv.6+) 전용 비공개 공간
             </div>
             <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">✝️ 목회일지 및 교인등록 관리실</h1>
             <p class="text-xs sm:text-sm text-blue-100 mt-1">등록된 교인 명부와 심방·목회 일지는 교역자 계정으로 로그인했을 때만 열람·기록할 수 있습니다.</p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-            <a href="/pastoral?tab=members"
-               class="px-4 py-2.5 rounded-2xl text-xs font-extrabold transition {% if tab == 'members' %}bg-white text-blue-700 shadow-md{% else %}bg-white/15 text-white hover:bg-white/25{% endif %}">
-                📋 교인등록 ({{ members|length }}명)
-            </a>
-            <a href="/pastoral?tab=logs"
-               class="px-4 py-2.5 rounded-2xl text-xs font-extrabold transition {% if tab == 'logs' %}bg-white text-blue-700 shadow-md{% else %}bg-white/15 text-white hover:bg-white/25{% endif %}">
-                📖 목회일지 ({{ logs|length }}건)
-            </a>
+        <div class="flex flex-wrap gap-2 shrink-0">
+            <button type="button" @click="activeTab = 'members'"
+                    :class="activeTab === 'members' ? 'bg-white text-indigo-700 shadow-md' : 'bg-white/15 text-white hover:bg-white/25'"
+                    class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer">
+                📋 교인등록 ({{ members | length }}명)
+            </button>
+            <button type="button" @click="activeTab = 'logs'"
+                    :class="activeTab === 'logs' ? 'bg-white text-indigo-700 shadow-md' : 'bg-white/15 text-white hover:bg-white/25'"
+                    class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer">
+                📖 목회일지 ({{ logs | length }}건)
+            </button>
         </div>
     </div>
 
-    {% if request.query_params.get('saved') %}
+    {% if saved %}
     <div class="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
         ✅ 정상적으로 저장되었습니다.
     </div>
-    {% elif request.query_params.get('deleted') %}
-    <div class="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold">
-        🗑️ 삭제되었습니다.
+    {% endif %}
+
+    <template x-if="copiedMsg">
+        <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-xs font-extrabold flex items-center justify-between">
+            <span x-text="'✅ ' + copiedMsg"></span>
+            <span class="text-[11px] opacity-75">문자메시지/카카오톡에 바로 붙여넣기 하세요</span>
+        </div>
+    </template>
+
+    <!-- 🎂 다가오는 교인 생일 알림 카드 (오늘 ~ 7일 이내) -->
+    {% if upcoming_birthdays %}
+    <div class="bg-gradient-to-r from-amber-50 via-orange-50 to-rose-50 dark:from-amber-950/40 dark:via-orange-950/30 dark:to-rose-950/30 rounded-3xl p-5 border border-amber-200/90 dark:border-amber-800/70 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+                <span class="text-xl">🎂</span>
+                <div>
+                    <h2 class="text-sm sm:text-base font-extrabold text-amber-900 dark:text-amber-200">다가오는 교인 생일 알림 (오늘 ~ 7일 이내)</h2>
+                    <p class="text-[11px] text-amber-700/80 dark:text-amber-300/80">성도님 생일을 챙겨 따뜻한 축하 문자와 기도를 전해 주세요.</p>
+                </div>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-amber-500 text-white text-xs font-extrabold">{{ upcoming_birthdays | length }}명</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {% for b in upcoming_birthdays %}
+            <div class="bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-amber-200/70 dark:border-slate-700 flex items-center justify-between gap-3 shadow-xs">
+                <div class="flex items-center gap-3 min-w-0">
+                    {% if b.cm_photo %}
+                    <img src="{{ b.cm_photo }}" alt="{{ b.cm_name }}" class="w-11 h-11 rounded-full object-cover border border-amber-200 shrink-0">
+                    {% else %}
+                    <div class="w-11 h-11 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-200 font-extrabold flex items-center justify-center text-sm shrink-0">
+                        {{ b.cm_name[:1] }}
+                    </div>
+                    {% endif %}
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                            <span class="font-extrabold text-sm text-slate-900 dark:text-white whitespace-nowrap">{{ b.cm_name }}</span>
+                            <span class="text-[11px] text-slate-500">{{ b.cm_duty }}</span>
+                            {% if b.d_day == 0 %}
+                            <span class="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-extrabold animate-pulse">오늘 생일!</span>
+                            {% else %}
+                            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold">D-{{ b.d_day }}</span>
+                            {% endif %}
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">📅 {{ b.bday_md }} · 📞 {{ b.cm_phone or '연락처 미등록' }}</div>
+                    </div>
+                </div>
+                <button type="button" @click="copyBirthdayMsg('{{ b.cm_name }}', '{{ b.cm_duty }}')"
+                        class="shrink-0 px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold transition cursor-pointer">
+                    📋 문자복사
+                </button>
+            </div>
+            {% endfor %}
+        </div>
     </div>
     {% endif %}
 
-    <!-- ===================================================================== -->
-    <!-- TAB 1: 교인등록 (수정 및 삭제) - 10가지 핵심 항목 테이블               -->
-    <!-- ===================================================================== -->
-    {% if tab == 'members' %}
-    <section class="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-5">
+    <!-- [탭 1] 교인등록 관리 -->
+    <div x-show="activeTab === 'members'" class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
                 <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">📋 교인등록 (수정 및 삭제)</h2>
-                <p class="text-xs text-slate-400 mt-0.5">이름 · 전화번호 · 주소 · 직분 · 임명날짜 · 등록일 · e-메일 · 신급 · 세례날짜 · 비고(직업/가족/취미 등)</p>
+                <p class="text-xs text-slate-500 mt-0.5">사진(선택) · 이름 · 전화번호 · 생년월일 · 주소 · 직분 · 임명날짜 · 등록일 · e-메일 · 신급 · 세례날짜 · 비고</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-2">
                 <form action="/pastoral" method="get" class="flex items-center gap-1.5">
                     <input type="hidden" name="tab" value="members">
-                    <input type="text" name="q" value="{{ q }}" placeholder="이름, 직분, 전화번호, 신급 검색..."
-                           class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-48">
-                    <button type="submit" class="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer">검색</button>
-                    {% if q %}
-                    <a href="/pastoral?tab=members" class="px-2.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-semibold">전체</a>
-                    {% endif %}
+                    <input type="text" name="q" value="{{ q }}" placeholder="이름, 직분, 생일, 전화번호..."
+                           class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-44 sm:w-52">
+                    <button type="submit" class="px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold cursor-pointer">검색</button>
                 </form>
                 <button type="button" @click="openNewMember()"
-                        class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer">
-                    ➕ 새 교인 등록
+                        class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer shrink-0">
+                    + 새 교인 등록
                 </button>
             </div>
         </div>
 
-        <div class="overflow-x-auto rounded-xl border border-slate-300 dark:border-slate-700">
+        <div class="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-700/80">
             <table class="w-full text-left border-collapse text-xs">
                 <thead>
-                    <tr class="bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-b border-slate-300 dark:border-slate-700">
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">이름</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">전화번호</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 min-w-[160px]">주소</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap text-center">직분</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap text-center">임명날짜</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap text-center">등록일</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">e-메일</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap text-center">신급</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap text-center">세례날짜</th>
-                        <th class="py-3 px-3 font-extrabold border-r border-slate-200 dark:border-slate-700 min-w-[120px]">비고</th>
-                        <th class="py-3 px-3 font-extrabold text-center whitespace-nowrap">관리</th>
+                    <tr class="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold">
+                        <th class="py-3 px-3">교인 (사진/이름)</th>
+                        <th class="py-3 px-3">전화번호</th>
+                        <th class="py-3 px-3">생년월일</th>
+                        <th class="py-3 px-3">직분 / 임명일</th>
+                        <th class="py-3 px-3">신급 / 세례일</th>
+                        <th class="py-3 px-3">등록일</th>
+                        <th class="py-3 px-3">주소 / 비고</th>
+                        <th class="py-3 px-3 text-right">관리</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
                     {% for m in members %}
-                    <tr class="hover:bg-blue-50/40 dark:hover:bg-slate-700/40 transition">
-                        <td class="py-2.5 px-3 font-extrabold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">{{ m.cm_name }}</td>
-                        <td class="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">{{ m.cm_phone }}</td>
-                        <td class="py-2.5 px-3 text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700">{{ m.cm_addr }}</td>
-                        <td class="py-2.5 px-3 text-center border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                            <span class="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-bold">{{ m.cm_duty }}</span>
-                        </td>
-                        <td class="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">{{ m.cm_duty_date }}</td>
-                        <td class="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">{{ m.cm_reg_date }}</td>
-                        <td class="py-2.5 px-3 text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">{{ m.cm_email }}</td>
-                        <td class="py-2.5 px-3 text-center border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                            <span class="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold">{{ m.cm_baptism_type }}</span>
-                        </td>
-                        <td class="py-2.5 px-3 text-center font-mono text-[11px] text-slate-500 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">{{ m.cm_baptism_date }}</td>
-                        <td class="py-2.5 px-3 text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700">{{ m.cm_memo }}</td>
-                        <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                            <div class="inline-flex items-center gap-1">
-                                <button type="button" @click='openEditMember({{ m | tojson | safe }})'
-                                        class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-600 hover:text-white text-[11px] font-bold transition cursor-pointer">
-                                    수정
-                                </button>
-                                <form action="/pastoral/members/{{ m.cm_id }}/delete" method="post" onsubmit="return confirm('{{ m.cm_name }} 성도님의 등록 자료를 삭제하시겠습니까?');">
-                                    <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 hover:bg-rose-600 hover:text-white text-[11px] font-bold transition cursor-pointer">
-                                        삭제
-                                    </button>
-                                </form>
+                    <tr class="hover:bg-blue-50/40 dark:hover:bg-slate-700/30 transition">
+                        <td class="py-3 px-3 whitespace-nowrap">
+                            <div class="flex items-center gap-2.5">
+                                {% if m.cm_photo %}
+                                <img src="{{ m.cm_photo }}" alt="{{ m.cm_name }}" class="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-600 shrink-0">
+                                {% else %}
+                                <div class="w-9 h-9 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300 font-extrabold flex items-center justify-center text-xs shrink-0 border border-indigo-100 dark:border-indigo-800">
+                                    {{ m.cm_name[:1] }}
+                                </div>
+                                {% endif %}
+                                <div>
+                                    <div class="font-extrabold text-slate-900 dark:text-white">{{ m.cm_name }}</div>
+                                    <div class="text-[10px] text-slate-400">{{ m.cm_email or '' }}</div>
+                                </div>
                             </div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap text-slate-600 dark:text-slate-300">{{ m.cm_phone or '-' }}</td>
+                        <td class="py-3 px-3 whitespace-nowrap font-semibold text-amber-700 dark:text-amber-300">{{ m.cm_birth or '-' }}</td>
+                        <td class="py-3 px-3 whitespace-nowrap">
+                            <span class="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300 font-bold">{{ m.cm_duty }}</span>
+                            {% if m.cm_duty_date %}<div class="text-[10px] text-slate-400 mt-0.5">{{ m.cm_duty_date }}</div>{% endif %}
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap">
+                            <span class="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950 text-sky-600 dark:text-sky-300 font-bold">{{ m.cm_baptism_type }}</span>
+                            {% if m.cm_baptism_date %}<div class="text-[10px] text-slate-400 mt-0.5">{{ m.cm_baptism_date }}</div>{% endif %}
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap text-slate-500">{{ m.cm_reg_date or '-' }}</td>
+                        <td class="py-3 px-3 max-w-[200px]">
+                            <div class="truncate text-slate-600 dark:text-slate-300" title="{{ m.cm_addr }}">{{ m.cm_addr or '-' }}</div>
+                            {% if m.cm_memo %}<div class="truncate text-[10px] text-slate-400 mt-0.5" title="{{ m.cm_memo }}">{{ m.cm_memo }}</div>{% endif %}
+                        </td>
+                        <td class="py-3 px-3 text-right whitespace-nowrap space-x-1">
+                            <button type="button" @click='openEditMember({{ m | tojson | safe }})'
+                                    class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer">
+                                수정
+                            </button>
+                            <form action="/pastoral/members/{{ m.cm_id }}/delete" method="post" class="inline" onsubmit="return confirm('{{ m.cm_name }} 교인 정보를 정말 삭제하시겠습니까?');">
+                                <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-600 font-bold cursor-pointer">삭제</button>
+                            </form>
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="11" class="py-12 text-center text-slate-400">
-                            등록된 교인 정보가 없습니다. 우측 상단 <strong>[➕ 새 교인 등록]</strong> 버튼을 눌러 첫 교인을 등록해 보세요.
-                        </td>
+                        <td colspan="8" class="py-10 text-center text-slate-400">등록된 교인 정보가 없습니다. 우측 상단의 <b>[+ 새 교인 등록]</b> 버튼을 눌러 등록해 보세요.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
-    </section>
+    </div>
 
-    <!-- ===================================================================== -->
-    <!-- TAB 2: 목회일지 (심방 기록부 - 날짜 / 작성자 / 성경·찬송·내용 / 비고) -->
-    <!-- ===================================================================== -->
-    {% else %}
-    <section class="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-5">
+    <!-- [탭 2] 목회일지 (심방기록부) -->
+    <div x-show="activeTab === 'logs'" class="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200/80 dark:border-slate-700/80 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-                <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">📖 목회일지 (심방 및 목회 사역 기록부)</h2>
-                <p class="text-xs text-slate-400 mt-0.5">날짜(미입력 시 오늘 날짜 자동 입력) · 작성자 · 심방(성경/찬송/내용) · 비고(동행자, 장소 등)</p>
+                <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">📖 목회일지 (심방기록부)</h2>
+                <p class="text-xs text-slate-500 mt-0.5">심방 날짜, 심방 구분, 대상 교인/가정, 인도 교역자, 본문 말씀, 심방 내용 및 기도제목을 기록·관리합니다.</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-2">
                 <form action="/pastoral" method="get" class="flex items-center gap-1.5">
                     <input type="hidden" name="tab" value="logs">
-                    <input type="text" name="q" value="{{ q }}" placeholder="성도명, 성경구절, 내용, 작성자 검색..."
-                           class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-52">
-                    <button type="submit" class="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer">검색</button>
-                    {% if q %}
-                    <a href="/pastoral?tab=logs" class="px-2.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-semibold">전체</a>
-                    {% endif %}
+                    <input type="text" name="q" value="{{ q }}" placeholder="대상자, 심방구분, 기도제목..."
+                           class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-44 sm:w-52">
+                    <button type="submit" class="px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold cursor-pointer">검색</button>
                 </form>
                 <button type="button" @click="openNewLog()"
-                        class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer">
-                    ✍️ 새 심방·목회일지 작성
+                        class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer shrink-0">
+                    + 목회일지 작성
                 </button>
             </div>
         </div>
 
-        <div class="overflow-x-auto rounded-xl border border-slate-300 dark:border-slate-700">
-            <table class="w-full text-left border-collapse text-xs">
-                <thead>
-                    <tr class="bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-b border-slate-300 dark:border-slate-700">
-                        <th class="py-3 px-3.5 font-extrabold border-r border-slate-200 dark:border-slate-700 text-center w-32">날짜</th>
-                        <th class="py-3 px-3.5 font-extrabold border-r border-slate-200 dark:border-slate-700 text-center w-28">작성자</th>
-                        <th class="py-3 px-4 font-extrabold border-r border-slate-200 dark:border-slate-700">심방 (성경 · 찬송 · 심방 내용)</th>
-                        <th class="py-3 px-3.5 font-extrabold border-r border-slate-200 dark:border-slate-700 w-52">비고 (동행자 · 장소)</th>
-                        <th class="py-3 px-3 font-extrabold text-center w-24">관리</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
-                    {% for l in logs %}
-                    <tr class="hover:bg-blue-50/40 dark:hover:bg-slate-700/40 transition align-top">
-                        <td class="py-3.5 px-3.5 text-center font-mono font-bold text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                            {{ l.pl_date }}
-                        </td>
-                        <td class="py-3.5 px-3.5 text-center font-extrabold text-blue-700 dark:text-blue-300 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                            {{ l.pl_author }}
-                        </td>
-                        <td class="p-0 border-r border-slate-200 dark:border-slate-700">
-                            <!-- 기획안 도면과 동일한 상단 [성경 / 찬송] 2분할 + 하단 [심방 내용] 구조 -->
-                            <div class="grid grid-cols-2 border-b border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 text-[11px]">
-                                <div class="py-2 px-3.5 border-r border-slate-200 dark:border-slate-700">
-                                    <span class="font-bold text-slate-500">성경</span>
-                                    <span class="ml-1.5 font-extrabold text-slate-800 dark:text-slate-100">[ {{ l.pl_bible or '-' }} ]</span>
-                                </div>
-                                <div class="py-2 px-3.5">
-                                    <span class="font-bold text-slate-500">찬송</span>
-                                    <span class="ml-1.5 font-extrabold text-slate-800 dark:text-slate-100">[ {{ l.pl_hymn or '   ' }} ]장</span>
-                                </div>
-                            </div>
-                            <div class="p-3.5 text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">
-                                {{ l.pl_content }}
-                            </div>
-                        </td>
-                        <td class="py-3.5 px-3.5 text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700 whitespace-pre-line leading-relaxed">
-                            {{ l.pl_memo }}
-                        </td>
-                        <td class="py-3.5 px-3 text-center whitespace-nowrap">
-                            <div class="inline-flex flex-col gap-1.5">
-                                <button type="button" @click='openEditLog({{ l | tojson | safe }})'
-                                        class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-600 hover:text-white text-[11px] font-bold transition cursor-pointer">
-                                    수정
-                                </button>
-                                <form action="/pastoral/logs/{{ l.pl_id }}/delete" method="post" onsubmit="return confirm('이 목회일지 기록을 삭제하시겠습니까?');">
-                                    <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 hover:bg-rose-600 hover:text-white text-[11px] font-bold transition cursor-pointer">
-                                        삭제
-                                    </button>
-                                </form>
-                            </div>
-                        </td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="5" class="py-12 text-center text-slate-400">
-                            작성된 목회일지가 없습니다. 우측 상단 <strong>[✍️ 새 심방·목회일지 작성]</strong> 버튼을 눌러 심방 내용을 기록해 보세요.
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </section>
-    {% endif %}
-
-    <!-- ===================================================================== -->
-    <!-- 모달 1: 교인등록 / 수정 모달 (10가지 핵심 항목 입력 폼)                -->
-    <!-- ===================================================================== -->
-    <div x-show="editMemberModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-        <div @click.away="editMemberModal = false" class="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-                <h3 class="text-lg font-extrabold text-slate-900 dark:text-white" x-text="mForm.id ? '✏️ 교인 정보 수정' : '➕ 새 교인 등록 (10개 핵심 항목)'"></h3>
-                <button type="button" @click="editMemberModal = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer">✕</button>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {% for l in logs %}
+            <div class="rounded-2xl border border-slate-200/90 dark:border-slate-700 p-4 bg-slate-50/60 dark:bg-slate-900/50 flex flex-col justify-between space-y-3">
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[11px] font-extrabold">{{ l.pl_category }}</span>
+                            <span class="text-xs font-bold text-slate-500">{{ l.pl_date }}</span>
+                        </div>
+                        <span class="text-[11px] font-semibold text-slate-400">인도: {{ l.pl_pastor_name }}</span>
+                    </div>
+                    <div class="text-sm font-extrabold text-slate-900 dark:text-white">
+                        대상: {{ l.pl_target_name }}
+                        {% if l.pl_scripture %}<span class="ml-2 text-xs font-semibold text-blue-600 dark:text-blue-400">({{ l.pl_scripture }})</span>{% endif %}
+                    </div>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">{{ l.pl_content }}</p>
+                    {% if l.pl_prayer %}
+                    <div class="p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/40 text-xs text-amber-900 dark:text-amber-200">
+                        <span class="font-extrabold">🙏 기도제목:</span> {{ l.pl_prayer }}
+                    </div>
+                    {% endif %}
+                </div>
+                <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 text-xs">
+                    <button type="button" @click='openEditLog({{ l | tojson | safe }})'
+                            class="px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold hover:border-indigo-500 cursor-pointer">
+                        수정
+                    </button>
+                    <form action="/pastoral/logs/{{ l.pl_id }}/delete" method="post" onsubmit="return confirm('이 목회일지를 삭제하시겠습니까?');">
+                        <button type="submit" class="px-3 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 font-bold cursor-pointer">삭제</button>
+                    </form>
+                </div>
             </div>
-            <form action="/pastoral/members/save" method="post" class="space-y-4 text-xs">
-                <input type="hidden" name="cm_id" :value="mForm.id">
+            {% else %}
+            <div class="col-span-full py-12 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                작성된 목회일지가 없습니다. 우측 상단의 <b>[+ 목회일지 작성]</b> 버튼을 눌러 첫 심방 기록을 남겨 보세요.
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- [모달 1] 교인 등록 / 수정 모달 (프로필 사진 + 11개 핵심 항목) -->
+    <div x-show="memberModalOpen" style="display: none;" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div @click.away="memberModalOpen = false" class="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700 mb-4">
+                <h3 class="text-lg font-extrabold text-slate-900 dark:text-white" x-text="mForm.cm_id ? '✏️ 교인 정보 수정' : '➕ 새 교인 등록'"></h3>
+                <button type="button" @click="memberModalOpen = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer">✕</button>
+            </div>
+            <form action="/pastoral/members/save" method="post" enctype="multipart/form-data" class="space-y-4 text-xs">
+                <input type="hidden" name="cm_id" x-model="mForm.cm_id">
+                <input type="hidden" name="existing_photo" x-model="mForm.cm_photo">
+                <input type="hidden" name="remove_photo" :value="removePhoto ? '1' : '0'">
+
+                <!-- 교인 프로필 사진 선택 등록 영역 -->
+                <div class="flex items-center gap-4 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700">
+                    <div class="w-16 h-16 rounded-full overflow-hidden bg-indigo-100 dark:bg-indigo-950 border-2 border-white dark:border-slate-700 shadow-sm flex items-center justify-center shrink-0">
+                        <template x-if="photoPreview && !removePhoto">
+                            <img :src="photoPreview" class="w-full h-full object-cover">
+                        </template>
+                        <template x-if="!photoPreview || removePhoto">
+                            <span class="text-xl font-extrabold text-indigo-600 dark:text-indigo-300" x-text="mForm.cm_name ? mForm.cm_name.slice(0,1) : '👤'"></span>
+                        </template>
+                    </div>
+                    <div class="flex-1 space-y-1.5">
+                        <div class="font-extrabold text-slate-700 dark:text-slate-200">교인 얼굴 사진 (선택사항)</div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <label class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 font-bold text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer">
+                                📷 사진 선택
+                                <input type="file" name="photo_file" accept="image/*" @change="onPhotoSelect($event)" class="hidden">
+                            </label>
+                            <button type="button" x-show="photoPreview && !removePhoto" @click="removePhoto = true; photoPreview = ''"
+                                    class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 font-bold cursor-pointer">
+                                사진 지우기
+                            </button>
+                        </div>
+                        <p class="text-[11px] text-slate-400">※ 교역자 파악용 아이콘 사진입니다. 등록하지 않아도 기본 이니셜로 표시됩니다.</p>
+                    </div>
+                </div>
+
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                         <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">1. 이름 *</label>
-                        <input type="text" name="cm_name" x-model="mForm.name" required placeholder="예: 홍길동"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <input type="text" name="cm_name" x-model="mForm.cm_name" required placeholder="예: 홍길동"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div>
                         <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">2. 전화번호</label>
-                        <input type="text" name="cm_phone" x-model="mForm.phone" placeholder="예: 010-1234-5678"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                    </div>
-                    <div class="sm:col-span-2">
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">3. 주소</label>
-                        <input type="text" name="cm_addr" x-model="mForm.addr" placeholder="예: 오산시 오산로 78번길 9 102호"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <input type="text" name="cm_phone" x-model="mForm.cm_phone" placeholder="예: 010-1234-5678"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">4. 직분</label>
-                        <select name="cm_duty" x-model="mForm.duty" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-amber-700 dark:text-amber-300 mb-1">3. 생년월일 (생일 알림 연동)</label>
+                        <input type="date" name="cm_birth" x-model="mForm.cm_birth"
+                               class="w-full px-3 py-2 rounded-xl border border-amber-200 dark:border-slate-700 bg-amber-50/40 dark:bg-slate-900">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">4. e-메일</label>
+                        <input type="email" name="cm_email" x-model="mForm.cm_email" placeholder="예: abc@naver.com"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">5. 주소</label>
+                        <input type="text" name="cm_addr" x-model="mForm.cm_addr" placeholder="예: 경기도 화성시 비봉면 ..."
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">6. 직분</label>
+                        <select name="cm_duty" x-model="mForm.cm_duty"
+                                class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                             <option value="성도">성도</option>
                             <option value="서리집사">서리집사</option>
                             <option value="안수집사">안수집사</option>
@@ -284,99 +381,103 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">5. 임명날짜</label>
-                        <input type="date" name="cm_duty_date" x-model="mForm.duty_date"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">7. 임명날짜</label>
+                        <input type="date" name="cm_duty_date" x-model="mForm.cm_duty_date"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">6. 교회 등록일</label>
-                        <input type="date" name="cm_reg_date" x-model="mForm.reg_date"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">8. 교회 등록일</label>
+                        <input type="date" name="cm_reg_date" x-model="mForm.cm_reg_date"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">7. e-메일</label>
-                        <input type="email" name="cm_email" x-model="mForm.email" placeholder="예: abc@naver.com"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">8. 신급</label>
-                        <select name="cm_baptism_type" x-model="mForm.baptism_type" class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                            <option value="세례교인">세례교인</option>
-                            <option value="입교교인">입교교인</option>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">9. 신급</label>
+                        <select name="cm_baptism_type" x-model="mForm.cm_baptism_type"
+                                class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                             <option value="원입교인">원입교인</option>
                             <option value="학습교인">학습교인</option>
+                            <option value="세례교인">세례교인</option>
+                            <option value="입교인">입교인</option>
                             <option value="유아세례">유아세례</option>
-                            <option value="태신자">태신자</option>
                             <option value="새가족">새가족</option>
                         </select>
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">9. 세례날짜</label>
-                        <input type="date" name="cm_baptism_date" x-model="mForm.baptism_date"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">10. 세례날짜</label>
+                        <input type="date" name="cm_baptism_date" x-model="mForm.cm_baptism_date"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div class="sm:col-span-2">
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">10. 비고 (직업, 가족관계, 취미 등 자유기재)</label>
-                        <textarea name="cm_memo" x-model="mForm.memo" rows="2" placeholder="직업, 가족사항, 기도제목 등 자유롭게 기재하세요."
-                                  class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"></textarea>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">11. 비고 (직업, 가족관계, 취미 등 자유기재)</label>
+                        <textarea name="cm_memo" x-model="mForm.cm_memo" rows="3" placeholder="직업, 가족사항, 기도제목 등 자유롭게 기재하세요."
+                                  class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"></textarea>
                     </div>
                 </div>
-                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
-                    <button type="button" @click="editMemberModal = false" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 font-bold cursor-pointer">취소</button>
-                    <button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold shadow-sm cursor-pointer">💾 저장하기</button>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
+                    <button type="button" @click="memberModalOpen = false" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 font-bold cursor-pointer">취소</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold cursor-pointer">💾 저장하기</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <!-- ===================================================================== -->
-    <!-- 모달 2: 목회일지 (심방기록) 작성 / 수정 모달                          -->
-    <!-- ===================================================================== -->
-    <div x-show="editLogModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-        <div @click.away="editLogModal = false" class="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
-                <h3 class="text-lg font-extrabold text-slate-900 dark:text-white" x-text="lForm.id ? '✏️ 목회일지 수정' : '✍️ 새 목회일지 / 심방기록 작성'"></h3>
-                <button type="button" @click="editLogModal = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer">✕</button>
+    <!-- [모달 2] 목회일지(심방기록부) 작성 / 수정 모달 -->
+    <div x-show="logModalOpen" style="display: none;" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div @click.away="logModalOpen = false" class="bg-white dark:bg-slate-800 rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700 mb-4">
+                <h3 class="text-lg font-extrabold text-slate-900 dark:text-white" x-text="lForm.pl_id ? '✏️ 목회일지 수정' : '📖 새 목회일지 작성'"></h3>
+                <button type="button" @click="logModalOpen = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer">✕</button>
             </div>
-            <form action="/pastoral/logs/save" method="post" class="space-y-4 text-xs">
-                <input type="hidden" name="pl_id" :value="lForm.id">
+            <form action="/pastoral/logs/save" method="post" class="space-y-3.5 text-xs">
+                <input type="hidden" name="pl_id" x-model="lForm.pl_id">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">날짜 (달력 클릭 · 미입력 시 오늘 자동입력)</label>
-                        <input type="date" name="pl_date" x-model="lForm.date"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">심방·사역 날짜 *</label>
+                        <input type="date" name="pl_date" x-model="lForm.pl_date" required
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">작성자 (교역자)</label>
-                        <input type="text" name="pl_author" x-model="lForm.author" required placeholder="예: 김목사"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">심방 구분</label>
+                        <select name="pl_category" x-model="lForm.pl_category"
+                                class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                            <option value="일반심방">일반심방</option>
+                            <option value="대심방">대심방</option>
+                            <option value="환우·병원심방">환우·병원심방</option>
+                            <option value="새가족심방">새가족심방</option>
+                            <option value="경조사·장례">경조사·장례</option>
+                            <option value="개업·이사심방">개업·이사심방</option>
+                            <option value="전화·상담목회">전화·상담목회</option>
+                        </select>
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">성경 말씀</label>
-                        <input type="text" name="pl_bible" x-model="lForm.bible" placeholder="예: 창10:10-15"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">대상 교인 / 가정 *</label>
+                        <input type="text" name="pl_target_name" x-model="lForm.pl_target_name" required placeholder="예: 김성도 집사 가정"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">찬송 (장)</label>
-                        <input type="text" name="pl_hymn" x-model="lForm.hymn" placeholder="예: 301"
-                               class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">인도 교역자</label>
+                        <input type="text" name="pl_pastor_name" x-model="lForm.pl_pastor_name" placeholder="예: 담임목사"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div class="sm:col-span-2">
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">심방 내용 *</label>
-                        <textarea name="pl_content" x-model="lForm.content" required rows="4"
-                                  placeholder="예: 성도 홍길동 교회 불출석. 심한 두통으로 인해 고통, 위로하며 안수 기도해 줌."
-                                  class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"></textarea>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">본문 말씀</label>
+                        <input type="text" name="pl_scripture" x-model="lForm.pl_scripture" placeholder="예: 시편 23:1-6"
+                               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     </div>
                     <div class="sm:col-span-2">
-                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">비고 (동행자, 심방 장소 등)</label>
-                        <textarea name="pl_memo" x-model="lForm.memo" rows="2"
-                                  placeholder="동행자: 김장로&#10;장소: 성도 자택"
-                                  class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"></textarea>
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">심방 내용 및 상황 기록</label>
+                        <textarea name="pl_content" x-model="lForm.pl_content" rows="4" placeholder="가정 형편, 신앙 상담 내용, 특이사항 등을 기록하세요."
+                                  class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"></textarea>
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block font-bold text-slate-600 dark:text-slate-300 mb-1">중보 기도제목</label>
+                        <textarea name="pl_prayer" x-model="lForm.pl_prayer" rows="2" placeholder="함께 기도할 제목을 기록하세요."
+                                  class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"></textarea>
                     </div>
                 </div>
-                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
-                    <button type="button" @click="editLogModal = false" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 font-bold cursor-pointer">취소</button>
-                    <button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold shadow-sm cursor-pointer">💾 일지 저장</button>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
+                    <button type="button" @click="logModalOpen = false" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 font-bold cursor-pointer">취소</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold cursor-pointer">💾 일지 저장</button>
                 </div>
             </form>
         </div>

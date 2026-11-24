@@ -1,18 +1,106 @@
-from datetime import date
-from fastapi import APIRouter, Depends, Request, Form
+import os
+import io
+import time
+from datetime import datetime, date
+from PIL import Image
+from fastapi import APIRouter, Depends, Request, Form, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
 from core.database import get_async_db
-from core.theme import get_available_themes, render_themed_template
+from core.theme import render_themed_template
+from api.admin import hash_pw as make_pw
 
 router = APIRouter()
-PASTOR_LEVEL = 6  # Lv.6 교역자/목사 및 Lv.7 최고관리자 전용
+
+PASTOR_MIN_LEVEL = 6
 
 
 def is_pastor(request: Request) -> bool:
-    return int(request.session.get("mb_level", 1)) >= PASTOR_LEVEL
+    return int(request.session.get("mb_level", 1)) >= PASTOR_MIN_LEVEL
+
+
+async def ensure_pastoral_tables(db: AsyncSession):
+    """교인등록부 및 목회일지(심방기록부) 전용 테이블 자동 보장"""
+    await db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS gs_church_member (
+                cm_id INT AUTO_INCREMENT PRIMARY KEY,
+                cm_name VARCHAR(50) NOT NULL DEFAULT '',
+                cm_photo VARCHAR(255) NOT NULL DEFAULT '',
+                cm_phone VARCHAR(50) NOT NULL DEFAULT '',
+                cm_birth VARCHAR(20) NOT NULL DEFAULT '',
+                cm_addr VARCHAR(255) NOT NULL DEFAULT '',
+                cm_duty VARCHAR(50) NOT NULL DEFAULT '성도',
+                cm_duty_date VARCHAR(20) NOT NULL DEFAULT '',
+                cm_reg_date VARCHAR(20) NOT NULL DEFAULT '',
+                cm_email VARCHAR(100) NOT NULL DEFAULT '',
+                cm_baptism_type VARCHAR(30) NOT NULL DEFAULT '세례교인',
+                cm_baptism_date VARCHAR(20) NOT NULL DEFAULT '',
+                cm_memo TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """
+        )
+    )
+    await db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS gs_pastoral_log (
+                pl_id INT AUTO_INCREMENT PRIMARY KEY,
+                pl_date VARCHAR(20) NOT NULL DEFAULT '',
+                pl_category VARCHAR(30) NOT NULL DEFAULT '일반심방',
+                pl_target_name VARCHAR(100) NOT NULL DEFAULT '',
+                pl_pastor_name VARCHAR(50) NOT NULL DEFAULT '',
+                pl_scripture VARCHAR(100) NOT NULL DEFAULT '',
+                pl_content TEXT,
+                pl_prayer TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """
+        )
+    )
+    await db.commit()
+
+
+def get_upcoming_birthdays(members: list[dict], days_ahead: int = 7) -> list[dict]:
+    """오늘부터 days_ahead일 이내에 생일이 돌아오는 교인 목록 계산"""
+    today = date.today()
+    upcoming = []
+    for m in members:
+        b_str = (m.get("cm_birth") or "").strip()
+        if len(b_str) < 10:
+            continue
+        try:
+            parts = b_str.replace(".", "-").replace("/", "-").split("-")
+            b_month, b_day = int(parts[1]), int(parts[2])
+            try:
+                this_year_bday = date(today.year, b_month, b_day)
+            except ValueError:
+                # 2월 29일 생일 윤년 보정
+                this_year_bday = date(today.year, 2, 28)
+
+            if this_year_bday < today:
+                try:
+                    next_bday = date(today.year + 1, b_month, b_day)
+                except ValueError:
+                    next_bday = date(today.year + 1, 2, 28)
+            else:
+                next_bday = this_year_bday
+
+            diff = (next_bday - today).days
+            if 0 <= diff <= days_ahead:
+                item = dict(m)
+                item["d_day"] = diff
+                item["bday_md"] = f"{b_month}월 {b_day}일"
+                upcoming.append(item)
+        except Exception:
+            continue
+
+    upcoming.sort(key=lambda x: (x["d_day"], x.get("cm_name", "")))
+    return upcoming
 
 
 @router.get("/pastoral", response_class=HTMLResponse)
@@ -20,47 +108,52 @@ async def pastoral_home(
     request: Request,
     tab: str = "members",
     q: str = "",
+    saved: int = 0,
     db: AsyncSession = Depends(get_async_db),
 ):
-    """교역자 전용 비밀 공간: 교인등록부 & 목회일지(심방기록)"""
     if not is_pastor(request):
         return RedirectResponse(url="/", status_code=303)
 
-    q_clean = q.strip()
+    await ensure_pastoral_tables(db)
 
-    # 1) 교인등록 목록 조회
-    if q_clean and tab == "members":
+    kw = f"%{q.strip()}%" if q.strip() else ""
+    if kw:
         m_rows = (
             await db.execute(
                 text(
                     "SELECT * FROM gs_church_member "
-                    "WHERE cm_name LIKE :q OR cm_phone LIKE :q OR cm_addr LIKE :q OR cm_duty LIKE :q OR cm_baptism_type LIKE :q OR cm_memo LIKE :q "
-                    "ORDER BY cm_id DESC"
+                    "WHERE cm_name LIKE :kw OR cm_phone LIKE :kw OR cm_duty LIKE :kw OR cm_addr LIKE :kw OR cm_baptism_type LIKE :kw OR cm_birth LIKE :kw OR cm_memo LIKE :kw "
+                    "ORDER BY cm_name ASC, cm_id DESC"
                 ),
-                {"q": f"%{q_clean}%"},
+                {"kw": kw},
             )
         ).mappings().all()
-    else:
-        m_rows = (
-            await db.execute(text("SELECT * FROM gs_church_member ORDER BY cm_id DESC"))
-        ).mappings().all()
-
-    # 2) 목회일지(심방기록) 목록 조회
-    if q_clean and tab == "logs":
         l_rows = (
             await db.execute(
                 text(
                     "SELECT * FROM gs_pastoral_log "
-                    "WHERE pl_author LIKE :q OR pl_bible LIKE :q OR pl_content LIKE :q OR pl_memo LIKE :q OR pl_date LIKE :q "
+                    "WHERE pl_target_name LIKE :kw OR pl_category LIKE :kw OR pl_pastor_name LIKE :kw OR pl_content LIKE :kw OR pl_prayer LIKE :kw "
                     "ORDER BY pl_date DESC, pl_id DESC"
                 ),
-                {"q": f"%{q_clean}%"},
+                {"kw": kw},
             )
         ).mappings().all()
     else:
+        m_rows = (
+            await db.execute(text("SELECT * FROM gs_church_member ORDER BY cm_name ASC, cm_id DESC"))
+        ).mappings().all()
         l_rows = (
             await db.execute(text("SELECT * FROM gs_pastoral_log ORDER BY pl_date DESC, pl_id DESC"))
         ).mappings().all()
+
+    all_members_rows = (
+        await db.execute(text("SELECT * FROM gs_church_member ORDER BY cm_name ASC"))
+    ).mappings().all()
+
+    members_list = [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(r).items()} for r in m_rows]
+    logs_list = [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(r).items()} for r in l_rows]
+    all_members_clean = [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(r).items()} for r in all_members_rows]
+    upcoming_birthdays = get_upcoming_birthdays(all_members_clean, days_ahead=7)
 
     return render_themed_template(
         request,
@@ -68,16 +161,15 @@ async def pastoral_home(
         {
             "title": "교역자 전용 목회·교인 관리실",
             "tab": tab,
-            "q": q_clean,
-            "members": [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(r).items()} for r in m_rows],
-            "logs": [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(r).items()} for r in l_rows],
-            "today_str": date.today().isoformat(),
-            "default_author": request.session.get("mb_nick") or request.session.get("mb_id") or "교역자",
+            "q": q,
+            "saved": saved,
+            "members": members_list,
+            "logs": logs_list,
+            "upcoming_birthdays": upcoming_birthdays,
+            "today_str": datetime.now().strftime("%Y-%m-%d"),
         },
     )
 
-
-from api.admin import hash_pw as make_pw
 
 @router.post("/pastoral/members/save")
 async def pastoral_member_save(
@@ -85,6 +177,7 @@ async def pastoral_member_save(
     cm_id: str = Form(default=""),
     cm_name: str = Form(...),
     cm_phone: str = Form(default=""),
+    cm_birth: str = Form(default=""),
     cm_addr: str = Form(default=""),
     cm_duty: str = Form(default="성도"),
     cm_duty_date: str = Form(default=""),
@@ -93,15 +186,47 @@ async def pastoral_member_save(
     cm_baptism_type: str = Form(default="세례교인"),
     cm_baptism_date: str = Form(default=""),
     cm_memo: str = Form(default=""),
+    existing_photo: str = Form(default=""),
+    remove_photo: str = Form(default=""),
+    photo_file: UploadFile = File(default=None),
     db: AsyncSession = Depends(get_async_db),
 ):
     if not is_pastor(request):
         return RedirectResponse(url="/", status_code=303)
 
     clean_name = cm_name.strip()
+    photo_url = existing_photo.strip()
+
+    if remove_photo == "1":
+        photo_url = ""
+    elif photo_file and getattr(photo_file, "filename", ""):
+        raw_bytes = await photo_file.read()
+        if raw_bytes:
+            os.makedirs("data/member_photo", exist_ok=True)
+            fname = f"member_{int(time.time() * 1000)}.webp"
+            fpath = os.path.join("data/member_photo", fname)
+            try:
+                img = Image.open(io.BytesIO(raw_bytes))
+                if img.mode in ("RGBA", "P"):
+                    img = img.convert("RGBA")
+                else:
+                    img = img.convert("RGB")
+                # 정사각형 중앙 크롭 후 300x300 WebP 최적화
+                w, h = img.size
+                side = min(w, h)
+                left = (w - side) // 2
+                top = (h - side) // 2
+                img = img.crop((left, top, left + side, top + side)).resize((300, 300), Image.Resampling.LANCZOS)
+                img.save(fpath, "WEBP", quality=85)
+                photo_url = f"/data/member_photo/{fname}"
+            except Exception as e:
+                print(f"⚠️ 교인 사진 변환 실패: {e}")
+
     params = {
         "name": clean_name,
+        "photo": photo_url,
         "phone": cm_phone.strip(),
+        "birth": cm_birth.strip(),
         "addr": cm_addr.strip(),
         "duty": cm_duty.strip(),
         "duty_dt": cm_duty_date.strip(),
@@ -117,7 +242,7 @@ async def pastoral_member_save(
         await db.execute(
             text(
                 "UPDATE gs_church_member SET "
-                "cm_name=:name, cm_phone=:phone, cm_addr=:addr, cm_duty=:duty, cm_duty_date=:duty_dt, "
+                "cm_name=:name, cm_photo=:photo, cm_phone=:phone, cm_birth=:birth, cm_addr=:addr, cm_duty=:duty, cm_duty_date=:duty_dt, "
                 "cm_reg_date=:reg_dt, cm_email=:email, cm_baptism_type=:b_type, cm_baptism_date=:b_dt, cm_memo=:memo "
                 "WHERE cm_id=:id"
             ),
@@ -127,14 +252,13 @@ async def pastoral_member_save(
         await db.execute(
             text(
                 "INSERT INTO gs_church_member "
-                "(cm_name, cm_phone, cm_addr, cm_duty, cm_duty_date, cm_reg_date, cm_email, cm_baptism_type, cm_baptism_date, cm_memo) "
-                "VALUES (:name, :phone, :addr, :duty, :duty_dt, :reg_dt, :email, :b_type, :b_dt, :memo)"
+                "(cm_name, cm_photo, cm_phone, cm_birth, cm_addr, cm_duty, cm_duty_date, cm_reg_date, cm_email, cm_baptism_type, cm_baptism_date, cm_memo) "
+                "VALUES (:name, :photo, :phone, :birth, :addr, :duty, :duty_dt, :reg_dt, :email, :b_type, :b_dt, :memo)"
             ),
             params,
         )
 
-    # 홈페이지 로그인 계정(gs_member) 자동 생성 또는 정회원(Lv.3) 승격 동기화
-    # ID = 교인이름, 초기 PW = 교인이름, 등급 = 3 (정회원)
+    # 홈페이지 정회원(Lv.3) 계정 자동 생성/연동
     if clean_name:
         existing_mb = (
             await db.execute(text("SELECT mb_no, mb_level FROM gs_member WHERE mb_id = :mb_id LIMIT 1"), {"mb_id": clean_name})
@@ -185,35 +309,34 @@ async def pastoral_member_delete(
         return RedirectResponse(url="/", status_code=303)
     await db.execute(text("DELETE FROM gs_church_member WHERE cm_id = :id"), {"id": cm_id})
     await db.commit()
-    return RedirectResponse(url="/pastoral?tab=members&deleted=1", status_code=303)
+    return RedirectResponse(url="/pastoral?tab=members&saved=1", status_code=303)
 
 
 @router.post("/pastoral/logs/save")
 async def pastoral_log_save(
     request: Request,
     pl_id: str = Form(default=""),
-    pl_date: str = Form(default=""),
-    pl_author: str = Form(default=""),
-    pl_bible: str = Form(default=""),
-    pl_hymn: str = Form(default=""),
+    pl_date: str = Form(...),
+    pl_category: str = Form(default="일반심방"),
+    pl_target_name: str = Form(...),
+    pl_pastor_name: str = Form(default=""),
+    pl_scripture: str = Form(default=""),
     pl_content: str = Form(default=""),
-    pl_memo: str = Form(default=""),
+    pl_prayer: str = Form(default=""),
     db: AsyncSession = Depends(get_async_db),
 ):
     if not is_pastor(request):
         return RedirectResponse(url="/", status_code=303)
 
-    # 날짜 입력이 없을 시 자동으로 오늘 날짜 입력
-    final_date = pl_date.strip() or date.today().isoformat()
-    final_author = pl_author.strip() or request.session.get("mb_nick") or request.session.get("mb_id") or "교역자"
-
+    pastor = pl_pastor_name.strip() or request.session.get("mb_nick", "교역자")
     params = {
-        "dt": final_date,
-        "author": final_author,
-        "bible": pl_bible.strip(),
-        "hymn": pl_hymn.strip(),
+        "dt": pl_date.strip(),
+        "cat": pl_category.strip(),
+        "target": pl_target_name.strip(),
+        "pastor": pastor,
+        "scrip": pl_scripture.strip(),
         "content": pl_content.strip(),
-        "memo": pl_memo.strip(),
+        "prayer": pl_prayer.strip(),
     }
 
     if pl_id.strip().isdigit():
@@ -221,7 +344,8 @@ async def pastoral_log_save(
         await db.execute(
             text(
                 "UPDATE gs_pastoral_log SET "
-                "pl_date=:dt, pl_author=:author, pl_bible=:bible, pl_hymn=:hymn, pl_content=:content, pl_memo=:memo "
+                "pl_date=:dt, pl_category=:cat, pl_target_name=:target, pl_pastor_name=:pastor, "
+                "pl_scripture=:scrip, pl_content=:content, pl_prayer=:prayer "
                 "WHERE pl_id=:id"
             ),
             params,
@@ -229,11 +353,13 @@ async def pastoral_log_save(
     else:
         await db.execute(
             text(
-                "INSERT INTO gs_pastoral_log (pl_date, pl_author, pl_bible, pl_hymn, pl_content, pl_memo) "
-                "VALUES (:dt, :author, :bible, :hymn, :content, :memo)"
+                "INSERT INTO gs_pastoral_log "
+                "(pl_date, pl_category, pl_target_name, pl_pastor_name, pl_scripture, pl_content, pl_prayer) "
+                "VALUES (:dt, :cat, :target, :pastor, :scrip, :content, :prayer)"
             ),
             params,
         )
+
     await db.commit()
     return RedirectResponse(url="/pastoral?tab=logs&saved=1", status_code=303)
 
@@ -248,4 +374,4 @@ async def pastoral_log_delete(
         return RedirectResponse(url="/", status_code=303)
     await db.execute(text("DELETE FROM gs_pastoral_log WHERE pl_id = :id"), {"id": pl_id})
     await db.commit()
-    return RedirectResponse(url="/pastoral?tab=logs&deleted=1", status_code=303)
+    return RedirectResponse(url="/pastoral?tab=logs&saved=1", status_code=303)

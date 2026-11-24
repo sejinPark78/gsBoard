@@ -16,6 +16,35 @@ def get_available_themes() -> list[str]:
     return themes if themes else [DEFAULT_THEME]
 
 
+
+def _calc_upcoming_bdays_sync():
+    try:
+        import pymysql
+        from datetime import date
+        conn = pymysql.connect(host="db", user="root", password="rootpassword", database="gnuboard", charset="utf8mb4")
+        with conn.cursor() as cur:
+            cur.execute("SELECT cm_name, cm_birth FROM gs_church_member WHERE cm_birth != ''")
+            rows = cur.fetchall()
+        conn.close()
+        today = date.today()
+        names = []
+        for name, b_str in rows:
+            if not b_str or len(b_str) < 10:
+                continue
+            parts = b_str.replace(".", "-").split("-")
+            bm, bd = int(parts[1]), int(parts[2])
+            try:
+                ty = date(today.year, bm, bd)
+            except ValueError:
+                ty = date(today.year, 2, 28)
+            nb = date(today.year + 1, bm, bd) if ty < today else ty
+            diff = (nb - today).days
+            if 0 <= diff <= 7:
+                names.append(f"{name}({'오늘!' if diff == 0 else 'D-' + str(diff)})")
+        return names
+    except Exception:
+        return []
+
 def render_themed_template(request, name: str, context: dict, status_code: int = 200):
     from api.board import strip_html, render_media_content, extract_thumbnail_from_post, is_image_path, is_new_post, is_hot_post
 

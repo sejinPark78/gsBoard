@@ -21,4 +21,4 @@ Thumbs.db
 # github - token : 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
 # exaone token : sk-6DR0totEnmW674FtbI4pFO1UvI0WmTCBuT3QCqOzxg4
 
-*.sql
+*.sql*.bak

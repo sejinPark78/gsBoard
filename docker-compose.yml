@@ -2,7 +2,7 @@ services:
   db:
     image: mysql:8.0
     container_name: gs-board-db
-    restart: always
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: rootpassword
       MYSQL_DATABASE: gnuboard
@@ -10,33 +10,44 @@ services:
       MYSQL_PASSWORD: gnupassword
       TZ: Asia/Seoul
     ports:
-      - "3307:3306"
+    - 3307:3306
     volumes:
-      - gs_db_data:/var/lib/mysql
-
+    - gs_db_data:/var/lib/mysql
+    healthcheck:
+      test:
+      - CMD
+      - mysqladmin
+      - ping
+      - -h
+      - localhost
+      - -u
+      - root
+      - -prootpassword
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
   web:
     build: .
     container_name: gs-board-web
     ports:
-      - "8080:8000"
+    - 8080:8000
     volumes:
-      - .:/app
+    - .:/app
     env_file:
-      - .env
-    restart: always
+    - .env
+    restart: unless-stopped
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
     environment:
-      - TZ=Asia/Seoul
-
+    - TZ=Asia/Seoul
   redis:
     image: redis:7-alpine
     container_name: gs-board-redis
     restart: always
     volumes:
-      - gs_redis_data:/data
-
+    - gs_redis_data:/data
 volumes:
-  gs_db_data:
-  gs_redis_data:
+  gs_db_data: null
+  gs_redis_data: null

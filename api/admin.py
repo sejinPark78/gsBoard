@@ -76,6 +76,7 @@ def send_verification_email_task(to_email: str, mb_nick: str, verify_url: str):
             server.starttls()
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.send_message(msg)
+            print(f"✅ [이메일 인증 발송 완료] 수신자: {to_email}")
     except Exception as e:
         print(f"⚠️ 이메일 발송 실패: {e}")
 
@@ -110,10 +111,10 @@ async def login_submit(
         )
 
     eff_level = min(ADMIN_LEVEL, max(1, member.mb_level or 2))
-    if eff_level < ADMIN_LEVEL and member.mb_email_certify2 and not member.mb_email_certify:
-        return templates.TemplateResponse(
-            request=request,
-            name="login.html",
+    if eff_level < ADMIN_LEVEL and (eff_level <= 1 or (member.mb_email_certify2 and not member.mb_email_certify)):
+        return render_themed_template(
+            request,
+            "login.html",
             context={
                 "title": "로그인 - GS-Board",
                 "error": f"아직 이메일 인증이 완료되지 않았습니다. ({member.mb_email} 메일함을 확인해 주세요)",
@@ -148,17 +149,17 @@ async def register_submit(
 ):
     clean_id = "".join(c for c in mb_id.lower() if c.isalnum() or c == "_")
     if len(clean_id) < 3:
-        return templates.TemplateResponse(
-            request=request,
-            name="register.html",
+        return render_themed_template(
+            request,
+            "register.html",
             context={"title": "회원가입 - GS-Board", "error": "아이디는 영문/숫자 3자 이상이어야 합니다.", "verify_preview_url": None},
         )
 
     clean_email = mb_email.strip().lower()
     if not EMAIL_REGEX.match(clean_email):
-        return templates.TemplateResponse(
-            request=request,
-            name="register.html",
+        return render_themed_template(
+            request,
+            "register.html",
             context={
                 "title": "회원가입 - GS-Board",
                 "error": "유효하지 않은 이메일 형식입니다. (예: user@example.com 형태로 정확히 입력해 주세요)",
@@ -168,17 +169,17 @@ async def register_submit(
 
     id_exists = await db.scalar(select(Member).where(Member.mb_id == clean_id))
     if id_exists:
-        return templates.TemplateResponse(
-            request=request,
-            name="register.html",
+        return render_themed_template(
+            request,
+            "register.html",
             context={"title": "회원가입 - GS-Board", "error": "이미 사용 중인 아이디입니다.", "verify_preview_url": None},
         )
 
     email_exists = await db.scalar(select(Member).where(Member.mb_email == clean_email))
     if email_exists:
-        return templates.TemplateResponse(
-            request=request,
-            name="register.html",
+        return render_themed_template(
+            request,
+            "register.html",
             context={"title": "회원가입 - GS-Board", "error": "이미 가입된 이메일 주소입니다.", "verify_preview_url": None},
         )
 
@@ -189,7 +190,7 @@ async def register_submit(
         mb_name=mb_nick,
         mb_nick=mb_nick,
         mb_email=clean_email,
-        mb_level=2,
+        mb_level=1,
         mb_point=1000,
         mb_email_certify=None,
         mb_email_certify2=token,
@@ -210,7 +211,7 @@ async def register_submit(
             "title": "이메일 인증 대기 - GS-Board",
             "error": None,
             "registered_email": clean_email,
-            "verify_preview_url": verify_url,
+            "verify_preview_url": None,
             "smtp_configured": bool(settings.SMTP_USER and settings.SMTP_PASSWORD),
         },
     )
@@ -225,14 +226,16 @@ async def verify_email(
 ):
     member = await db.scalar(select(Member).where(Member.mb_id == mb_id))
     if not member or member.mb_email_certify2 != token:
-        return templates.TemplateResponse(
-            request=request,
-            name="login.html",
+        return render_themed_template(
+            request,
+            "login.html",
             context={"title": "인증 실패 - GS-Board", "error": "유효하지 않거나 이미 만료된 인증 링크입니다.", "success": None},
         )
 
     member.mb_email_certify = datetime.now()
     member.mb_email_certify2 = ""
+    if (member.mb_level or 1) < 2:
+        member.mb_level = 2
     await db.commit()
 
     request.session["mb_id"] = member.mb_id
@@ -371,6 +374,13 @@ async def admin_delete_member(
 
     target = await db.scalar(select(Member).where(Member.mb_no == mb_no))
     if target and target.mb_id != request.session.get("mb_id"):
+        from sqlalchemy import text
+        target_id = target.mb_id
+        for tbl in ("gs_point", "gs_board_new", "gs_scrap", "gs_memo", "gs_login"):
+            try:
+                await db.execute(text(f"DELETE FROM {tbl} WHERE mb_id = :mb_id"), {"mb_id": target_id})
+            except Exception:
+                pass
         await db.execute(delete(Member).where(Member.mb_no == mb_no))
         await db.commit()
 

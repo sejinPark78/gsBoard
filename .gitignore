@@ -22,3 +22,4 @@ Thumbs.db
 # exaone token : sk-6DR0totEnmW674FtbI4pFO1UvI0WmTCBuT3QCqOzxg4
 
 *.sql*.bak
+*.sql

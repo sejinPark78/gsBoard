@@ -382,6 +382,17 @@ async def admin_delete_member(
             except Exception:
                 pass
         await db.execute(delete(Member).where(Member.mb_no == mb_no))
+        os.makedirs("data/favicon", exist_ok=True)
+        if reset_favicon == "1":
+            config.cf_favicon = ""
+        elif favicon_file and getattr(favicon_file, "filename", ""):
+            ext = os.path.splitext(favicon_file.filename)[1].lower()
+            if ext in {".png", ".ico", ".jpg", ".jpeg", ".webp", ".svg"}:
+                fname = f"favicon_{int(time.time())}{ext}"
+                with open(os.path.join("data/favicon", fname), "wb") as out_f:
+                    out_f.write(await favicon_file.read())
+                config.cf_favicon = f"/data/favicon/{fname}"
+
         await db.commit()
 
     return RedirectResponse(url="/admin?saved=1", status_code=303)
@@ -397,6 +408,8 @@ async def admin_update_config(
     logo_dark_file: UploadFile = File(default=None),
     reset_logo_light: str = Form(default=""),
     reset_logo_dark: str = Form(default=""),
+    favicon_file: UploadFile = File(default=None),
+    reset_favicon: str = Form(default=""),
     db: AsyncSession = Depends(get_async_db),
 ):
     if request.session.get("mb_level", 1) < ADMIN_LEVEL:

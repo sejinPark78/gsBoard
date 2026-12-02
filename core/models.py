@@ -16,6 +16,7 @@ class Config(Base):
     cf_title: Mapped[str] = mapped_column(String(255), default="GS-Board")
     cf_logo_light: Mapped[str] = mapped_column(String(255), default="")
     cf_logo_dark: Mapped[str] = mapped_column(String(255), default="")
+    cf_favicon: Mapped[str] = mapped_column(String(255), default="")
     cf_main_banners: Mapped[str] = mapped_column(Text, default="[]")
     cf_theme: Mapped[str] = mapped_column(String(100), default="gs-modern")
     cf_admin: Mapped[str] = mapped_column(String(100), default="admin")

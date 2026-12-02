@@ -89,6 +89,8 @@ async def ip_intercept_middleware(request: Request, call_next):
             request.state.site_title = cfg.cf_title if (cfg and cfg.cf_title) else "비봉중앙교회"
             request.state.logo_light = getattr(cfg, "cf_logo_light", "") or ""
             request.state.logo_dark = getattr(cfg, "cf_logo_dark", "") or ""
+            raw_favicon = (getattr(cfg, "cf_favicon", "") or "").strip()
+            request.state.favicon = raw_favicon or "/data/favicon/favicon.png"
             # 로그인된 회원의 최신 등급(mb_level) 및 닉네임을 DB에서 실시간 동기화 (재로그인 불필요)
             sess_mb_id = request.session.get("mb_id")
             if sess_mb_id:

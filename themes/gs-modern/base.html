@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="{{ request.state.favicon | default('/data/favicon/favicon.png') }}">
+    <link rel="shortcut icon" href="{{ request.state.favicon | default('/data/favicon/favicon.png') }}">
     <title>{{ title | default('GS-Board | 차세대 비동기 CMS') }}</title>
     <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
     <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet" />

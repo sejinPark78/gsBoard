@@ -516,6 +516,21 @@
                     </div>
                     <p class="text-[11px] text-slate-400">※ <strong>낮 로고만 등록</strong>하시면 밤(다크) 모드에서도 자동으로 낮 로고가 표시되며, 밤 배경에 맞춰 밝은 색 로고를 따로 등록하시면 다크 모드 전환 시 자동으로 바뀝니다.</p>
                 </div>
+                <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2 mb-4">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-slate-700 dark:text-slate-200">🔖 브라우저 탭 파비콘 (cf_favicon)</span>
+                        {% if config and config.cf_favicon %}
+                        <label class="inline-flex items-center gap-1 text-[11px] text-rose-500 font-semibold cursor-pointer">
+                            <input type="checkbox" name="reset_favicon" value="1" class="rounded"> 기본 파비콘 복원
+                        </label>
+                        {% endif %}
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <img src="{{ (config.cf_favicon if config and config.cf_favicon else '/data/favicon/favicon.png') }}" alt="Favicon" class="w-9 h-9 rounded-lg object-contain border border-slate-200 dark:border-slate-700 bg-white shrink-0">
+                        <input type="file" name="favicon_file" accept=".png,.ico,.jpg,.jpeg,.webp,.svg,image/*" class="text-[11px] text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-600 hover:file:bg-indigo-100 w-full">
+                    </div>
+                    <p class="text-[11px] text-slate-400">※ 브라우저 탭 및 북마크 아이콘입니다. 권장: 32×32px ~ 128×128px (PNG/ICO/SVG/WebP).</p>
+                </div>
                 <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">사이트 포털 제목 (cf_title)</label>
                     <input type="text" name="cf_title" value="{{ config.cf_title if config else '비봉중앙교회' }}" required
                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-semibold">

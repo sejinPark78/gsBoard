@@ -287,8 +287,6 @@ async def board_list(
         raise HTTPException(status_code=404, detail="존재하지 않는 게시판입니다.")
     if get_user_level(request) < (board.bo_read_level or 1):
         return HTMLResponse(f"<script>alert('글 읽기 권한(Lv.{board.bo_read_level} 이상)이 필요합니다. 로그인 후 이용해 주세요.'); location.href='/login';</script>", status_code=403)
-    if get_user_level(request) < (board.bo_write_level or 1):
-        return HTMLResponse(f"<script>alert('글쓰기 권한(Lv.{board.bo_write_level} 이상)이 없습니다.'); history.back();</script>", status_code=403)
     user_level = get_user_level(request)
     if user_level < (board.bo_list_level or 1):
         return HTMLResponse(f"<script>alert('목록 보기 권한(Lv.{board.bo_list_level} 이상)이 필요합니다.'); history.back();</script>", status_code=403)

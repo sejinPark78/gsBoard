@@ -1,6 +1,35 @@
 <!DOCTYPE html>
-<html lang="ko" x-data="{ darkMode: false, mobileMenuOpen: false }" :class="{ 'dark': darkMode }">
+<html lang="ko" x-data="{ darkMode: localStorage.getItem('gs_dark_mode') === 'true', mobileMenuOpen: false }" x-init="$watch('darkMode', v => { localStorage.setItem('gs_dark_mode', String(v)); document.documentElement.classList.toggle('dark', v); })" :class="{ 'dark': darkMode }">
 <head>
+    <script>
+        (function() {
+            try {
+                var isDark = localStorage.getItem('gs_dark_mode') === 'true';
+                var root = document.documentElement;
+                root.classList.add('theme-loading');
+                if (isDark) {
+                    root.classList.add('dark');
+                    root.style.backgroundColor = '#0f172a';
+                    root.style.colorScheme = 'dark';
+                } else {
+                    root.classList.remove('dark');
+                    root.style.backgroundColor = '#f8fafc';
+                    root.style.colorScheme = 'light';
+                }
+                window.addEventListener('DOMContentLoaded', function() {
+                    requestAnimationFrame(function() {
+                        root.classList.remove('theme-loading');
+                    });
+                }, { once: true });
+            } catch (e) {}
+        })();
+    </script>
+    <style id="no-theme-flash">
+        html.dark, html.dark body { background-color: #0f172a !important; color: #f1f5f9 !important; }
+        html.theme-loading *, html.theme-loading *::before, html.theme-loading *::after {
+            transition: none !important;
+        }
+    </style>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="{{ request.state.favicon | default('/data/favicon/favicon.png') }}">
@@ -9,13 +38,7 @@
     <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
     <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet" />
     <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: { extend: { fontFamily: { sans: ['Pretendard', 'sans-serif'] } } }
-        }
-    </script>
+    <link rel="stylesheet" href="/static/css/tailwind.css">
     <style>
         [x-cloak] { display: none !important; }
         .ql-toolbar.ql-snow { border-top-left-radius: 0.75rem; border-top-right-radius: 0.75rem; border-color: #e2e8f0; background: #f8fafc; }
@@ -40,8 +63,8 @@
     </style>
     <script src="https://unpkg.com/htmx.org@2.0.3"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
-</head>
-<body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-screen transition-colors duration-200">
+    </head>
+<body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-screen">
     <!-- 상단 고정 헤더 & 드롭다운 메뉴 -->
     <header class="sticky top-0 z-50 backdrop-blur-md bg-white/85 dark:bg-slate-900/85 border-b border-slate-200 dark:border-slate-800">
         <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
